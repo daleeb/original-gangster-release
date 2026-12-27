@@ -34,7 +34,7 @@ jobs:
       # Unsigned apps are refused outright on Apple Silicon, so the app is
       # ad-hoc signed (identity "-"). It is not notarised: players open it the
       # first time from System Settings > Privacy & Security > Open Anyway.
-      - run: npm run package:mac -- --publish never -c.mac.identity=-
+      - run: npm run package:mac -- --publish never -c.mac.sign.identity=-
 
       - uses: actions/upload-artifact@v4
         with:

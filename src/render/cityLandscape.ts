@@ -221,11 +221,13 @@ export class CityLandscape {
       if (open || plaza) {
         // No grounds furniture on roads or water; a plaza is an open paved square.
       } else if (park) {
-        if (r.w > 70 && r.h > 70) {
+        if (r.w > 70 && r.h > 70 && r01(b.id, 910) > .35) {
+          const px = r.x + r.w * (r01(b.id, 911) < .5 ? .3 : .7);
+          const pz = r.y + r.h * (r01(b.id, 912) < .5 ? .3 : .7);
           const bank = new THREE.RingGeometry(8.25, 9.2, 48); bank.rotateX(-Math.PI / 2); bank.scale(1, 1, .76);
-          add(bank, 1, r.x + r.w * .3, ground + .065, r.y + r.h * .3, -.3);
+          add(bank, 1, px, ground + .065, pz, -.3);
           const pond = new THREE.CircleGeometry(8.5, 96); pond.rotateX(-Math.PI / 2); pond.scale(1, 1, .76);
-          add(pond, 2, r.x + r.w * .3, ground + .05, r.y + r.h * .3, -.3);
+          add(pond, 2, px, ground + .05, pz, -.3);
         }
       } else {
         // Civic grounds retain their front walk and building surround.

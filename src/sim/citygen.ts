@@ -104,7 +104,7 @@ export function createPerson(
     id: newId(w),
     name: opts.name ?? makeName(w, rng, female),
     female,
-    portrait: opts.portrait ?? rng.int(0, 23),
+    portrait: opts.portrait ?? rng.int(0, female ? 31 : 63),
     role,
     skills: opts.skills ?? makeSkills(rng, opts.quality ?? 1),
     gangId: opts.gangId ?? null,
@@ -132,9 +132,25 @@ export function createPerson(
     capturedBy: null,
     streetOrder: null,
   };
+  if (p.gangId != null && role === 'hood' && opts.portrait == null)
+    distinguishPortrait(w, w.gangs[p.gangId], p);
   w.people[p.id] = p;
   cityNames(w).add(p.name);
   return p;
+}
+
+/** Keep a recruit's face if possible, otherwise take the next unused sitter.
+ * No extra RNG draws; exhausting one portrait library never stalls generation. */
+export function distinguishPortrait(w: WorldState, gang: Gang | undefined, p: Person): void {
+  if (!gang?.isPlayer) return;
+  const count = p.female ? 32 : 64;
+  const offered = new Set(gang.recruitIds);
+  const taken = new Set<number>();
+  for (const q of Object.values(w.people)) {
+    if (q.id !== p.id && !q.face && q.female === p.female && q.status !== 'dead' &&
+        (q.gangId === gang.id || offered.has(q.id))) taken.add(q.portrait % count);
+  }
+  for (let i = 0; i < count && taken.has(p.portrait); i++) p.portrait = (p.portrait + 1) % count;
 }
 
 /** Pay demand for a hood scales with their overall quality; an accountant's
@@ -342,8 +358,14 @@ function buildOriginalCity(w: WorldState, rng: Rng, gangIds: ID[]): void {
           cellRect(block, run), 'residence', 151);
       }
     }
-    fill.businesses.forEach(biz => addLot(block, biz.master, cellRect(block, biz.cells),
-      ourTypeForOriginalKind(ORIGINAL_ECONOMICS[biz.kind]), biz.kind));
+    for (const biz of fill.businesses) {
+      let kind = biz.kind;
+      const outlying = Math.abs((block.gx + .5) / w.gridW - .5) > .25 || Math.abs((block.gy + .5) / w.gridH - .5) > .25;
+      if (outlying && ORIGINAL_ECONOMICS[kind].name === 'Hotel (Large)') {
+        kind = ORIGINAL_ECONOMICS.findIndex(row => row.name === 'Hotel');
+      }
+      addLot(block, biz.master, cellRect(block, biz.cells), ourTypeForOriginalKind(ORIGINAL_ECONOMICS[kind]), kind);
+    }
     fill.cells.forEach((c, i) => {
       if (c?.use === 'lot') addLot(block, i, cellRect(block, [i]), EMPTY_TYPE.id);
       else if (c?.use === 'soupKitchen') addLot(block, i, cellRect(block, [i]), 'soupKitchen', 153);
@@ -780,6 +802,11 @@ export function createWorld(options: GameOptions): { world: WorldState; rng: Rng
     const candidateLot = originalHQs ? w.lots[w.buildings[originalHQs[idx].frontBuildingId].lotId] : rng.pick(edgeLots);
     const frontLot = legalFront(candidateLot) ? candidateLot : edgeLots.find(legalFront)!;
     const front = w.buildings[frontLot.buildingId];
+    if (originalHQs) {
+      // Keep the converted front's original economics row for placement and income.
+      front.typeId = 'tenementMid';
+      front.cls = 'tenement';
+    }
     front.ownerGangId = gangId;
     front.knowledge[gangId] = 4;
 

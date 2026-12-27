@@ -9,7 +9,7 @@ import { DeathMarks } from './deathMarks';
 import { CarGunfire } from './carGunfire';
 import { closedFrontMaterial } from './closedFront';
 import { riverBank, riverCrossing } from './riverBanks';
-import { SculptTrees, type TreePlacement } from './sculptTrees';
+import { SculptTrees, TREE_KINDS, type TreePlacement } from './sculptTrees';
 import * as THREE from 'three';
 import { BuildingPickBounds } from './buildingPickBounds';
 import { BuildingOutline } from './buildingOutline';
@@ -74,7 +74,7 @@ import { SculptReviewLayer } from './sculptReviewLayer';
 import { SCULPT_VEHICLE_PROFILE } from './sculptVehicles';
 import { FACING_YAW, lotFacing, profileForLot, profileFor } from './profile';
 import { createPitchedRoofMaterials } from './roofMaterials';
-import { createInteriorMaterials } from './interiorMaterials';
+import { createInteriorMaterials, roomFinishMaterial } from './interiorMaterials';
 import { industrialFixtureFor, industrialFixtureOffsets } from './interiorFixtures';
 import { CityAudio } from './cityAudio';
 import { VIEW_ZOOM } from './viewModes';
@@ -261,6 +261,8 @@ export class CityRenderer {
   /** The original's cutaway: broken masonry, plastered rooms and furniture (cutawayRooms.ts). */
   private cutawayCaps!: InstancePool;
   private cutawayLinings!: InstancePool;
+  private rugs!: InstancePool;
+  private tiles!: InstancePool;
   private furniture = new Map<FurnitureKind, InstancePool>();
   /** Rooms are laid out for every opened building but drawn only near the
    * camera: Street View shows a few dozen buildings, the city has thousands. */
@@ -740,7 +742,11 @@ export class CityRenderer {
     const unitBox = new THREE.BoxGeometry(1, 1, 1).translate(0, .5, 0);
     this.cutawayCaps = new InstancePool(unitBox, new THREE.MeshStandardMaterial({ roughness: .96, metalness: 0 }), nearRooms * 90,
       { color: true, castShadow: true, receiveShadow: true });
-    this.cutawayLinings = new InstancePool(unitBox, new THREE.MeshStandardMaterial({ roughness: .98, metalness: 0 }), nearRooms * 14,
+    const fabric = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+    this.rugs = new InstancePool(fabric, roomFinishMaterial('rug'), nearRooms * 5, { color: true, receiveShadow: true });
+    this.tiles = new InstancePool(fabric, roomFinishMaterial('tile'), nearRooms * 5, { color: true, receiveShadow: true });
+    fabric.dispose();
+    this.cutawayLinings = new InstancePool(unitBox, roomFinishMaterial('wall'), nearRooms * 18,
       { color: true, castShadow: true, receiveShadow: true });
     const lineBox = new THREE.BoxGeometry(1, 1, 1).translate(0, .5, 0);
     this.territoryLines = new InstancePool(lineBox, new THREE.MeshStandardMaterial({ roughness: .7, metalness: 0 }),
@@ -1479,7 +1485,10 @@ export class CityRenderer {
           this.dummy.updateMatrix();
           // Floors face the sun square on; dim and cool them a little so the boards
           // read as polished wood in shade rather than glowing orange.
-          this.tintScratch.setRGB(fireStage?.22:.62,fireStage?.20:.6,fireStage?.18:.6);
+          const tone = .62 + r01(b.id, 912) * .4;
+          if (fireStage) this.tintScratch.setRGB(.22, .20, .18);
+          else if (b.cls === 'industrial') this.tintScratch.setRGB(.62, .6, .6);
+          else this.tintScratch.setRGB(tone * .86, tone, tone * 1.1);
           (b.cls === 'industrial' ? this.interiorWorks : this.interiorRooms).push(this.dummy.matrix,this.tintScratch);
           if (!this.makingBuildingView && this.cutawayCaps) this.addCutawayRooms(b, m, mi, yaw, intactMasses, fireStage ? .3 : 1, px, pz);
         }
@@ -1929,7 +1938,9 @@ export class CityRenderer {
           const ts = 0.8 + r01(blk.id, 50 + k) * 0.45;
           this.dummy.scale.setScalar(ts);
           this.dummy.updateMatrix();
-          treePlacements.push({ kind: 'linden', x: tx, y: KERB_H, z: tz,
+          // Plant in runs along a street, with occasional replacement trees.
+          const planting = r01(blk.id, 63 + k) < .22 ? blk.id + k : s2 < 2 ? blk.gy : blk.gx;
+          treePlacements.push({ kind: TREE_KINDS[rint(planting, 72, TREE_KINDS.length)], x: tx, y: KERB_H, z: tz,
             height: 5.3 * ts, angle: this.dummy.rotation.y });
           if (!this.treeModels?.ready) this.trees.push(this.dummy.matrix);
         }
@@ -2483,7 +2494,7 @@ export class CityRenderer {
   }
 
   private roomPools(): InstancePool[] {
-    return [this.cutawayCaps, this.cutawayLinings, ...(this.furniture?.values() ?? [])].filter(Boolean);
+    return [this.cutawayCaps, this.cutawayLinings, this.rugs, this.tiles, ...(this.furniture?.values() ?? [])].filter(Boolean);
   }
 
   /** Draw the rooms of opened buildings near the camera, laying each out the
@@ -2526,8 +2537,12 @@ export class CityRenderer {
   private layCutawayRooms(room: QueuedRooms): RoomItem[] {
     const items: RoomItem[] = [], { floor, top, yaw, light } = room;
     const cos = Math.cos(yaw), sin = Math.sin(yaw);
-    const layout = cutawayRoomLayout(room.id * 4 + room.massIndex, room.w, room.d, top - floor, kitFor(room.cls, room.typeId),
-      { stairs: room.massIndex === 0 && room.multiStorey, partitions: room.cls !== 'industrial', frontDoor: room.massIndex === 0 });
+    // A player's own office can be furnished without disclosing a rival's front.
+    const site = this.world.buildings[room.id];
+    const ownOffice = room.typeId === 'office' && site?.ownerGangId != null && this.world.gangs[site.ownerGangId]?.isPlayer;
+    const layout = cutawayRoomLayout(room.id * 4 + room.massIndex, room.w, room.d, top - floor, ownOffice ? 'office' : kitFor(room.cls, room.typeId),
+      { stairs: room.massIndex === 0 && room.multiStorey, partitions: room.cls !== 'industrial', frontDoor: room.massIndex === 0,
+        officeRug: ownOffice && room.massIndex === 0 });
     const put = (pool: InstancePool, x: number, y: number, z: number, w: number, h: number, d: number, extraYaw = 0) => {
       const lx = room.dx + x, lz = room.dz + z;
       this.dummy.position.set(room.px + lx * cos + lz * sin, y, room.pz - lx * sin + lz * cos);
@@ -2541,13 +2556,19 @@ export class CityRenderer {
       this.tintScratch.setRGB(.37 * v, .355 * v, .34 * v, THREE.SRGBColorSpace);
       put(this.cutawayCaps, c.x, top - .03, c.z, c.w, c.h, c.d);
     }
+    for (const finish of layout.finishes) {
+      this.tintScratch.setHex(finish.color).multiplyScalar(light);
+      put(finish.tile ? this.tiles : this.rugs, finish.x, floor + .018, finish.z, finish.w, 1, finish.d);
+    }
+    const plaster = [0xc1af8f, 0x94a69b, 0xb19580, 0xa2aaa6][rint(room.id, 716, 4)];
     for (const l of layout.linings) {
       const v = l.tint * light;
-      this.tintScratch.setRGB(.62 * v, .55 * v, .45 * v, THREE.SRGBColorSpace);
+      this.tintScratch.setHex(plaster).multiplyScalar(v);
       put(this.cutawayLinings, l.x, floor, l.z, l.w, l.h, l.d);
     }
-    this.tintScratch.setRGB(light, light, light);
     for (const f of layout.furniture) {
+      if (f.kind === 'settee' && r01(room.id, 647) > .5) this.tintScratch.setRGB(1.7 * light, .52 * light, .45 * light);
+      else this.tintScratch.setRGB(light, light, light);
       const pool = this.furniture.get(f.kind);
       if (pool) put(pool, f.x, floor, f.z, 1, 1, 1, f.yaw);
     }
@@ -2614,9 +2635,15 @@ export class CityRenderer {
     }
   }
 
-  /** 0.55 (city plan) .. 11 (street level). */
+  /** Project both city diagonals onto the orthographic camera, allowing
+   * for the tallest roofs and the working-week controls. */
+  private cityZoom(): number {
+    const diagonal = (this.world.gridW + this.world.gridH) * CELL * Math.SQRT1_2;
+    const span = Math.max(diagonal * this.height / this.width, diagonal * Math.sin(CAMERA_ELEVATION) + 120);
+    return Math.min(.55, 204 / span);
+  }
   setZoom(z: number): void {
-    this.zoom = Math.max(0.55, Math.min(11, z));
+    this.zoom = Math.max(this.cityZoom(), Math.min(11, z));
     // Pulling back can leave the old target too near an edge to fill the frame.
     this.clampTarget();
     this.updateCamera();
@@ -2683,13 +2710,10 @@ export class CityRenderer {
   private clampTarget(): void {
     const cityW = this.world.gridW * CELL;
     const cityH = this.world.gridH * CELL;
-    const reach = this.groundReach();
-    // Keep the city filling the frame; once the frame is wider than the city
-    // the only sensible target is its middle, which is what these agree on.
-    const low = (span: number) => Math.min(span / 2, reach - 40);
-    const high = (span: number) => Math.max(span / 2, span - reach + 40);
-    this.target.x = clamp(this.target.x, low(cityW), high(cityW));
-    this.target.z = clamp(this.target.z, low(cityH), high(cityH));
+    // The old diagonal-reach clamp made the four corners unreachable.
+    const fitted = this.zoom <= this.cityZoom();
+    this.target.x = fitted ? cityW / 2 : clamp(this.target.x, 0, cityW);
+    this.target.z = fitted ? cityH / 2 : clamp(this.target.z, 0, cityH);
   }
 
   private updateCamera(): void {
@@ -2701,7 +2725,8 @@ export class CityRenderer {
     this.camera.top = viewH / 2;
     this.camera.bottom = -viewH / 2;
 
-    const dist = 900;
+    const dist = Math.max(900, viewH);
+    this.camera.far = dist + Math.max(3000, viewH * 2);
     const side = this.flipped ? -1 : 1;
     const dir = new THREE.Vector3(side, Math.SQRT2 * Math.tan(CAMERA_ELEVATION), side).normalize();
     this.camera.position.copy(this.target).addScaledVector(dir, dist);
@@ -2729,12 +2754,14 @@ export class CityRenderer {
     this.signs.mesh.visible = near;
     this.awnings.mesh.visible = near;
     this.hydrants.mesh.visible = near;
-    this.trees.mesh.visible = this.zoom > 0.7;
-    if (this.treeModels) this.treeModels.group.visible = this.zoom > 0.7;
+    this.trees.mesh.visible = true;
+    if (this.treeModels) this.treeModels.group.visible = true;
     this.fireEscapes.mesh.visible = near;
     this.interiorMachines.mesh.visible = near;
     this.cutawayCaps.mesh.visible = near;
     this.cutawayLinings.mesh.visible = near;
+    this.rugs.mesh.visible = near;
+    this.tiles.mesh.visible = near;
     for (const pool of this.furniture.values()) pool.mesh.visible = near;
     this.interiorStorage.mesh.visible = near;
     this.lamps.mesh.visible = this.zoom > 0.75;
@@ -2743,8 +2770,10 @@ export class CityRenderer {
 
     if (this.scene.fog) {
       const fog = this.scene.fog as THREE.Fog;
-      fog.near = 700 + viewH * 1.4;
-      fog.far = 1700 + viewH * 5.5;
+      // Keep the focused intersection clear, with light haze along the
+      // far blocks. Orthographic depth varies with the current view span.
+      fog.near = dist - viewH * 0.12;
+      fog.far = dist + viewH * 3.9;
     }
   }
 
@@ -2795,7 +2824,7 @@ export class CityRenderer {
       lerp(0.13, 0.56, noon) - glow * 0.06,
     );
     (this.scene.background as THREE.Color).copy(sky);
-    if (this.scene.fog) (this.scene.fog as THREE.Fog).color.copy(sky);
+    if (this.scene.fog) this.scene.fog.color.setRGB(0.47 + dusk * 0.16, 0.53, 0.57 - dusk * 0.14);
 
     // Windows come on as the afternoon light goes.
     const lightUp = smoothstep(0.68, 0.92, phase);

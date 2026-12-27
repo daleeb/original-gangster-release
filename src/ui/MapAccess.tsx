@@ -8,7 +8,7 @@ import { Modal } from './common';
 import { handleMapHit } from './mapClick';
 import { ORDERS } from '../sim/constants';
 import { activeBlocks, cityBlockAt } from '../sim/cityLayout';
-import { blockOrderSites, orderPersonAtSite, selectableOrderPerson, selectableOrderSite, selectedOrderSites } from '../app/orderSelection';
+import { blockOrderSites, orderPeopleBySite, selectableOrderPerson, selectableOrderSite, selectedOrderSites } from '../app/orderSelection';
 import type { PickResult } from '../render/scene';
 import { specialistPeopleBySite } from '../app/specialistSelection';
 import { specialistTargetEligible } from '../sim/specialistJobs';
@@ -61,14 +61,16 @@ function MapChooser({ onClose }: { onClose: () => void }) {
     // The dead are not to be found anywhere.
     : p.status !== 'dead' && (p.gangId === gang.id || p.gangId == null || gang.knownPeople.includes(p.id)) &&
       (!streetPeople || !['dead', 'jailed', 'kidnapped'].includes(p.status) && !mode.personIds.includes(p.id)));
-  const needle = query.toLowerCase();
+  const bySite = kind === 'buildings' && picking && ORDERS[card.type].target === 'person'
+    ? orderPeopleBySite(w, gang.id, card.type) : null;
+  const needle = query.trim().toLowerCase();
   const rows = kind === 'people'
     ? people.map(p => ({ id: p.id, label: p.name, hit: { personId: p.id, buildingId: null, blockId: null, point: p.pos } }))
     : kind === 'blocks'
       ? activeBlocks(w).filter(b => (!lieutenant || lieutenant.available.has(b.id)) && (!picking || ORDERS[card.type].target === 'point' || blockOrderSites(w, gang.id, card, b.id).length > 0))
         .map(b => ({ id: b.id, label: `Block ${b.gx},${b.gy}`, hit: { personId: null, buildingId: null, blockId: b.id, point: b.center } }))
       : buildingList(w).filter(b => (!staff || staffSites.has(b.id)) && buildingMapIntel(b, gang.id).siteKnown && (!picking || ORDERS[card.type].target === 'point' ||
-        (ORDERS[card.type].target === 'person' ? orderPersonAtSite(w, gang.id, card.type, b) != null : selectableOrderSite(w, gang.id, card, b))))
+        (ORDERS[card.type].target === 'person' ? bySite?.has(b.id) : selectableOrderSite(w, gang.id, card, b))))
         .sort((a, b) => away(w.lots[a.lotId].center) - away(w.lots[b.lotId].center))
         .map(b => ({ id: b.id, label: `${buildingName(w, b.id)} · block ${w.blocks[b.blockId].gx},${w.blocks[b.blockId].gy} · site ${w.lots[b.lotId].index + 1}${far(w.lots[b.lotId].center)}`,
         hit: { personId: null, buildingId: b.id, blockId: b.blockId, point: w.lots[b.lotId].center } }));

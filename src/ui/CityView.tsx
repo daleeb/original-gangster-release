@@ -198,7 +198,12 @@ export function CityView() {
           };
         }));
 
+        if (state.followSelected && s.world.phase === 'week' && !state.cameraRequest) {
+          if (selP?.status === 'active') renderer.centerOn(selP.pos.x, selP.pos.y);
+          else useGame.setState({followSelected: false});
+        }
         if (state.cameraRequest) {
+          if (state.followSelected) useGame.setState({followSelected: false});
           renderer.centerOn(state.cameraRequest.x, state.cameraRequest.y);
           if (state.cameraRequest.zoom != null) renderer.setZoom(state.cameraRequest.zoom);
           state.requestCamera(null);
@@ -247,7 +252,7 @@ export function CityView() {
         // hold the city image instead of spending half the skip drawing it.
         if (!state.finishingWeek && !state.savingSnapshot && state.loadingSave == null) renderer.update();
         // While the blueprint is on the desk the city is under it; no need to draw it.
-        if (!state.finishingWeek && !state.savingSnapshot && state.loadingSave == null && !(s.world.phase === 'planning' && state.planningView === 'plan')) renderer.render();
+        if (!state.finishingWeek && !state.savingSnapshot && state.loadingSave == null && !(s.world.phase === 'planning' ? state.planningView === 'plan' : state.weekPlan)) renderer.render();
         for (const view of tagged) {
           const status = renderer.taggedViewStatus(view.personId);
           view.element.dataset.flipped = String(status.flipped);
@@ -360,6 +365,7 @@ export function CityView() {
     lastPointer.current = { x: e.clientX, y: e.clientY };
     // Mouse Reversal (the original's Advanced Options) pans the other way.
     const flip = useGame.getState().mouseReversal ? -1 : 1;
+    if (useGame.getState().followSelected) useGame.setState({followSelected: false});
     rendererRef.current.panBy(dx * flip, dy * flip);
   };
 

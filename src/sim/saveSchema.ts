@@ -108,6 +108,8 @@ function assertStructure(error: Failure | null): void {
 }
 
 function validateReferences(w: WorldState, candidate: WorldState): void {
+  if (w.rngHigh != null && (w.rngHigh !== (w.rngHigh >>> 0) || w.rngState !== (w.rngState >>> 0) ||
+      !(w.rngHigh || w.rngState))) throw Error('Save has invalid random state.');
   if (!Number.isInteger(w.week) || w.week < 1 || !Number.isInteger(w.minute) || w.minute < 0 || w.minute > 2400 ||
     !Number.isInteger(w.gridW) || !Number.isInteger(w.gridH) || w.gridW < 1 || w.gridH < 1 || w.blocks.length !== w.gridW * w.gridH) throw Error('Save has invalid world dimensions or clock.');
   const ids = (xs: number[]) => xs.every(id => Number.isSafeInteger(id) && id >= 0);

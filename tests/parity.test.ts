@@ -141,21 +141,20 @@ describe('rules from the manual', () => {
     }
   });
 
-  it('starts each lesson with its first step still to do and none of them impossible', () => {
-    for (const lesson of TUTORIALS) {
-      const o = applyTutorial(defaultGameOptions(), lesson);
-      expect(o.tutorialId).toBe(lesson.id);
-      const sim = new Sim(o);
-      const w = sim.world;
-      const g = sim.playerGang.id;
-      const done = lesson.steps.map((s) => s.done(w, g));
-      // A fresh city has the first thing still to do.
-      expect(done[0]).toBe(false);
-      // And a week of doing nothing does not tick the lot off by itself.
-      sim.launchWeek();
-      sim.finishWeek();
-      const after = lesson.steps.map((s) => s.done(w, g));
-      expect(after.every(Boolean)).toBe(false);
-    }
+  // Each case runs a complete week. Keep the timeout and diagnostics local to that lesson.
+  it.each(TUTORIALS)('leaves $name unfinished after a week without orders', lesson => {
+    const o = applyTutorial(defaultGameOptions(), lesson);
+    expect(o.tutorialId).toBe(lesson.id);
+    const sim = new Sim(o);
+    const w = sim.world;
+    const g = sim.playerGang.id;
+    const done = lesson.steps.map((s) => s.done(w, g));
+    // A fresh city has the first thing still to do.
+    expect(done[0]).toBe(false);
+    // And a week of doing nothing does not tick the lot off by itself.
+    sim.launchWeek();
+    sim.finishWeek();
+    const after = lesson.steps.map((s) => s.done(w, g));
+    expect(after.every(Boolean)).toBe(false);
   });
 });

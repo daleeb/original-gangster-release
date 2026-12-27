@@ -1,3 +1,4 @@
+import { effectiveHostility } from '../attitudes';
 import { ORDERS } from '../constants';
 import { availableOfficial, ensureCourtOfficials } from '../courtOfficials';
 import { availableSpecialist } from '../specialists';
@@ -47,7 +48,7 @@ function investigateCrimes(w: WorldState, rng: Rng, records = w.crimes): void {
   // intimidation — are mostly overlooked, as the manual has it.
   const byPerp = new Map<ID, CrimeRecord[]>();
   for (const crime of records) {
-    if (crime.week !== w.week || !crime.reported) continue;
+    if (crime.week !== w.week || !crime.reported || crime.charge) continue;
     const list = byPerp.get(crime.perpetratorId);
     if (list) list.push(crime);
     else byPerp.set(crime.perpetratorId, [crime]);
@@ -94,7 +95,8 @@ function handleSquealers(w: WorldState, rng: Rng): void {
 
     const opinion = owner.opinion[gang.id] ?? 0;
     // An overcharged, unhappy owner stops paying...
-    if (b.protection.grievance > 1.4 || opinion < -45) {
+    const hostile = w.cityLayout?.original ? effectiveHostility(owner, gang.id) >= 180 : opinion < -45;
+    if (b.protection.grievance > 1.4 || hostile) {
       if (!b.protection.refusing && rng.chance(0.35)) {
         b.protection.refusing = true;
         if (gang.isPlayer) {
@@ -102,12 +104,12 @@ function handleSquealers(w: WorldState, rng: Rng): void {
         }
       }
       // ...and eventually goes to the police.
-      if (b.protection.refusing && rng.chance(0.12)) {
+      if (!w.cityLayout?.original && b.protection.refusing && rng.chance(0.12)) {
         gang.evidence = Math.min(100, gang.evidence + 5);
         gang.suspicion = Math.min(100, gang.suspicion + 3);
         w.weekLog.push(`${owner.name} squealed to the police about ${gang.name}.`);
         if (gang.isPlayer) {
-          addMessage(w, 'police', `${owner.name} squealed to the police. Deal with him.`, owner.pos, owner.id);
+          addMessage(w, 'police', `${owner.name} squealed to the police. Lower the rate or send someone to Intimidate.`, owner.pos, owner.id);
         }
       }
       // Or drops out of the racket entirely.
@@ -131,8 +133,15 @@ function openCases(w: WorldState, rng: Rng): void {
     const gang = w.gangs[p.gangId];
     if (!gang) continue;
 
-    const crimes = w.crimes.filter((c) => c.perpetratorId === p.id).sort((a, b) => b.arrestRisk - a.arrestRisk);
+    const crimes = w.crimes.filter(c => c.gangId === gang.id && c.reported &&
+      (c.perpetratorId === p.id || c.accompliceIds?.includes(p.id)))
+      .sort((a, b) => Number(b.week === w.week && b.charge) - Number(a.week === w.week && a.charge) || b.arrestRisk - a.arrestRisk);
     const worst = crimes[0];
+    // JusticeSystem's prisoner review releases an unnamed suspect.
+    if (!worst && w.cityLayout?.original) {
+      freeDefendant(w, p);
+      continue;
+    }
     const witnessIds = worst ? worst.witnesses.slice(0, 4) : [];
 
     // Jurors are drawn from the city's business owners.

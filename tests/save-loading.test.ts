@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultGameOptions } from '../src/app/newGame';
 import { act, useGame } from '../src/app/store';
-import { cloneSavedWorld, cloneSavedWorldResponsive, type SaveSlot } from '../src/app/save';
+import { cloneSavedWorld, cloneSavedWorldResponsive, restoreSlot, type SaveSlot } from '../src/app/save';
 import { Sim } from '../src/sim/sim';
 import type { WorldState } from '../src/sim/types';
 
@@ -185,4 +185,24 @@ describe('responsive save restoration', () => {
     expect(useGame.getState().loadingSave).toBeNull();
     expect(useGame.getState().toast).toMatchObject({ bad: true, text: 'Save has a missing boss or crew.' });
   });
+});
+
+it('loads a private desktop snapshot and rejects damaged data before installation', async () => {
+  const saved = slot();
+  const header = { ...saved, world: null, lazy: true };
+  const worldJson = JSON.stringify(saved.world);
+  const read = vi.fn().mockResolvedValue({ format: 2, worldJson });
+  vi.stubGlobal('ogDesktop', { saves: { read } });
+  try {
+    const first = await restoreSlot(header);
+    first.world.week++;
+    expect((await restoreSlot(header)).world.week).toBe(saved.week);
+    expect(header.world).toBeNull();
+    read.mockResolvedValueOnce({ format: 2, worldJson: '{}' });
+    await expect(restoreSlot(header)).rejects.toThrow();
+    read.mockResolvedValueOnce({ format: 99, worldJson });
+    await expect(restoreSlot(header)).rejects.toThrow('Unsupported save format');
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

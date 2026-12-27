@@ -150,6 +150,10 @@ export function weeklyEconomy(w: WorldState, rng: Rng): void {
     payCash(w, gang, 'wages', paidWages);
     payCash(w, gang, 'upkeep', actuallyPaid - paidWages);
     const report = currentFinances(w,gang);
+    report.unpaidCosts = owed - actuallyPaid;
+    report.missedCollections = Object.values(w.buildings).filter(b =>
+      b.protection?.gangId === gang.id && b.protection.weekly > 0 && b.protection.collectedWeek !== w.week
+    ).map(b => b.id);
     report.closedSiteUpkeep = (report.closedSiteUpkeep ?? 0) +
       Math.min(actuallyPaid-paidWages,Math.round(closedSites*paidFraction));
 

@@ -15,7 +15,7 @@ import type { GameOptions, ID, MessageCategory, OrderOptions, OrderType, Special
 import { specialistTargetEligible } from '../sim/specialistJobs';
 import type { OverlayKind } from '../render/scene';
 import { defaultGameOptions, newCampaignOptions } from './newGame';
-import { cloneSavedWorldResponsive, loadGame, loadSlotWorld, saveGame, type SaveSlot } from './save';
+import { loadGame, restoreSlot, saveGame, type SaveSlot } from './save';
 import { yieldForInput } from '../yieldForInput';
 import { yieldForPaint } from '../yieldForPaint';
 import { captureTutorialProgress } from './tutorials';
@@ -97,6 +97,7 @@ interface GameState {
   /** Drop the roofs by themselves in Street View, as the original did. */
   autoLowerRoofs: boolean;
   /** Street names painted on the road (not in the original; off by default). */
+  hidePortraits: boolean;
   roadNames: boolean;
   /** The original's Mouse Reversal (Advanced Options): dragging moves the view the other way. */
   mouseReversal: boolean;
@@ -113,6 +114,8 @@ interface GameState {
   sheet: OrganizerSheet;
   /** What the boss looks at while planning: the blueprint plan, or the city itself. */
   planningView: 'plan' | 'city';
+  weekPlan: boolean;
+  followSelected: boolean;
 
   speed: number;
   paused: boolean;
@@ -230,7 +233,7 @@ function fitJobCard(sim: Sim | null, jc: JobCard, refit = false): JobCard {
   if (!sim) return card;
   const edited = card.editingOrderId != null ? sim.world.orders[card.editingOrderId] : undefined;
   const editing = edited && sim.world.teams[edited.teamId] ? weekCharge(sim.world, sim.world.teams[edited.teamId], edited) : 0;
-  const fit = fitAreaToWeek(sim.world, sim.playerGang.id, card, editing);
+  const fit = fitAreaToWeek(sim.world, sim.playerGang.id, { ...card, replacingOrderId: card.editingOrderId }, editing);
   if (!fit || !fit.buildingIds.length) return card;
   return { ...card, buildingIds: fit.buildingIds, blockIds: [], trimmed: { dropped: fit.dropped, total: fit.total } };
 }
@@ -281,7 +284,7 @@ function freshWorldUi() {
     helpOpen: false, quitPrompt: false, jobCard: null, specialistCard: null, pickMode: null, messageBox: null,
     overlays: ['territory'] as OverlayKind[], organizerCollapsed: false,
     sheet: null, planningView: 'plan' as const, speed: 1, paused: false,
-    finishingWeek: false, savingToQuit: false, savingSnapshot: false, loadingSave: null, streetLoading: false, messageOverride: false, toast: null, cameraRequest: null,
+    finishingWeek: false, savingToQuit: false, savingSnapshot: false, loadingSave: null, streetLoading: false, messageOverride: false, toast: null, cameraRequest: null, weekPlan: false, followSelected: false,
   };
 }
 
@@ -302,6 +305,7 @@ export const useGame = create<GameState>((set, get) => ({
   reviewOrderId: null,
   helpOpen: false,
   autoLowerRoofs: readAutoLower(),
+  hidePortraits: (() => { try { return localStorage.getItem('og.hidePortraits') === '1'; } catch { return false; } })(),
   roadNames: readRoadNames(),
   mouseReversal: readMouseReversal(),
   textureQuality: readTextureQuality(),
@@ -329,7 +333,7 @@ export const useGame = create<GameState>((set, get) => ({
   setMessageBox: (messageBox) => set({messageBox}),
   messageOverride: false,
   toast: null,
-  cameraRequest: null,
+  cameraRequest: null, weekPlan: false, followSelected: false,
   selectedStreetIds: [],
   saves: [],
   savesError: null,
@@ -390,7 +394,7 @@ export const useGame = create<GameState>((set, get) => ({
     const sim = get().sim;
     if (!get().attract || !sim || sim.world.phase !== 'planning' || get().streetLoading) return;
     planGang(sim.world, sim.rng, sim.playerGang, true);
-    set({ streetLoading: true });
+    set({ streetLoading: true, weekPlan: false, followSelected: false });
     sim.launchWeek();
     if ((sim.world.phase as Sim['world']['phase']) !== 'week') { get().endAttract(); return; }
     set({ version: get().version + 1, organizerCollapsed: true });
@@ -419,15 +423,8 @@ export const useGame = create<GameState>((set, get) => ({
       // Paint the cancellable loading dialog before reading, cloning and validating.
       await yieldForInput();
       if (request.signal.aborted) return false;
-      // A slot listed from its header is read from disk now.
-      slot = await loadSlotWorld(slot);
-      if (request.signal.aborted) return false;
-      if (!slot.world || slot.error) throw Error(slot.error ?? "This save is unavailable.");
-      // Clone: Sim.fromSave keeps the object it is handed, and the slot in this
-      // store would otherwise become the live world — so loading the same slot
-      // twice would restore nothing.
-      const snapshot = await cloneSavedWorldResponsive(slot.world, request.signal);
-      const sim = await Sim.fromSaveResponsive(snapshot, request.signal);
+      const sim = await restoreSlot(slot, request.signal);
+      const snapshot = sim.world;
       // A newer load, new game or navigation must win over this request.
       if (activeLoad !== request || request.signal.aborted || get().worldSession !== worldSession) return false;
       const player = sim.playerGang;

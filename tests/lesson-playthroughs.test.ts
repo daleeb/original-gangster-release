@@ -28,5 +28,5 @@ describe('complete lessons through public game actions', () => {
     });
     expect(result.completed.slice().sort()).toEqual([0, 1, 2, 3, 4]);
     expect(result.checkpointed).toBe(true);
-  }, 180000);
+  });
 });

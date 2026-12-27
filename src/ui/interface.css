@@ -67,18 +67,6 @@
 .interface-window-tabs button { flex: 1; background: var(--control-face); box-shadow: inset 1px 1px #ede0c3,inset -1px -1px #73634b; padding: 4px; font: 600 14px var(--font-heading); }
 .interface-window-tabs button[aria-pressed="true"] { background: #8f7d5c; color: #fff2d1; box-shadow: inset 1px 1px #5e5037; }
 
-.week-clock { position: absolute; right: 10px; bottom: 10px; width: 116px; pointer-events: auto; border: 3px ridge #a79e89; border-radius: 19px 19px 7px 7px; background: linear-gradient(100deg,#716b5b,#b6ad95 45%,#827968); box-shadow: 1px 3px 6px #0007,inset 0 0 0 1px #d9cfb5; padding: 3px 5px 5px; }
-.clock-shoulders { display: flex; align-items: center; justify-content: space-between; height: 27px; margin: -1px -3px 2px; }
-.clock-shoulders > button { flex: 0 0 24px; padding: 0; height: 27px; font: 22px/22px Georgia,serif; color: #302c24; border: 1px solid #655e4e; border-radius: 12px 3px 2px 2px; background: linear-gradient(#c9c0a8,#978b72); box-shadow: inset 1px 1px #e0d7be; }
-.clock-shoulders > button:last-child { border-radius: 3px 12px 2px 2px; }
-.clock-shoulders > button:hover:not(:disabled) { background: #ded3b8; }
-.clock-speed { flex: 1; min-width: 0; color: #352f25; }
-.clock-speed svg { display: block; width: 100%; height: 22px; }
-.clock-dial { background: #d3cbb6; border: 2px ridge #9b927c; box-shadow: inset 0 1px 3px #554e3a66; }
-.clock-dial svg { width: 100%; height: auto; display: block; }
-.clock-dial text { font: 9px Georgia,serif; text-anchor: middle; fill: #554d3f; }
-.clock-dial text.clock-ampm { font-size: 8px; letter-spacing: .12em; opacity: .75; }
-.clock-day { margin: 4px 2px 0; background: #ddd5bf; border: 1px inset #9d937a; color: #3e372b; text-align: center; font: 600 18px/1.2 Georgia,serif; text-transform: uppercase; letter-spacing: .08em; }
 .week-minimap { position: absolute; bottom: 10px; left: 10px; border: 3px ridge #bba780; pointer-events: auto; background: #b7a788; box-shadow: 1px 2px 5px #0006; }
 .week-minimap canvas { display: block; }
 .week-minimap > span { display: block; font: 600 10px var(--font-heading); text-align: center; text-transform: uppercase; letter-spacing: .15em; }
@@ -234,19 +222,13 @@
 .message-paper { background: #efe5cc url('/art/ui/page-blank.jpg') center / cover; font-family: var(--font-type); }
 .message-paper time { color: #8f2a1c; }
 
-/* The clock and the city map in brass. */
-.week-clock {
-  border: 3px solid #9a6d1c;
-  background: linear-gradient(135deg, #f0d489, #b8862a 40%, #7d5a16 75%, #d9ae4a);
-  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 240, 200, 0.6);
-}
-.clock-shoulders > button { background: var(--control-face); border-color: #6b4c10; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4); }
-.clock-shoulders > button:hover:not(:disabled) { background: var(--control-face); filter: brightness(1.1); }
-.clock-dial { background: radial-gradient(circle at 40% 35%, #fbf4e0, #e6d9b8 70%, #c9b88e); border: 2px solid #6b4c10; }
-.clock-day { background: #efe5cc; border: 1px solid #6b4c10; color: #2b1d10; font-family: 'Cinzel', serif; font-weight: 800; }
+/* City map frame. */
 .week-minimap {
   border: 3px solid #9a6d1c;
   background: linear-gradient(135deg, #f0d489, #b8862a 45%, #7d5a16);
   box-shadow: 0 8px 18px rgba(0, 0, 0, 0.6);
 }
 .week-minimap > span { color: #2b1d10; font-family: 'Cinzel', serif; }
+
+.hide-portraits .portrait, .hide-portraits .avatar { display: none; }
+.working-interface .blueprint { background: #342820; }

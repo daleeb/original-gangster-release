@@ -145,7 +145,7 @@ describe('the original FBI suspicion of a boss (0x4F5860, 0x6D04C2, 0x4F5AE0)', 
     expect(outcomes(5)).toEqual(['arrested']);
   });
 
-  it('takes a whole team with one arrest, and leaves those who resist or break away', () => {
+  it('does not charge innocent office staff or remote teammates when the boss is absent', () => {
     const { w, player } = city();
     const office = hq(w, player);
     const members = Object.values(w.people).filter(p => p.gangId === player.id && p.id !== player.bossId).slice(0, 4);
@@ -162,14 +162,10 @@ describe('the original FBI suspicion of a boss (0x4F5860, 0x6D04C2, 0x4F5AE0)', 
     agent.status = 'active';
     player.fbiRaidWeek = w.week;
     raidHeadquarters(w, new Rng(4), office, agent);
-    expect(smart.status).toBe('arrested');
-    expect(partner.status).toBe('arrested');            // away from the office, but on his team
-    expect(dull.status).toBe('active');
-    expect(dull.streetOrder).toEqual({ type: 'assault', targetPersonId: agent.id, pos: null });
-    expect(middling.status).toBe('active');
-    expect(middling.streetOrder).toBeNull();
-    expect(boss.status).toBe('active');                  // not at the office
-    expect(w.weekLog.at(-1)).toContain('2 arrested; 1 resisted, 1 got away');
+    expect(members.every(p => p.status === 'active' && !p.streetOrder)).toBe(true);
+    expect(boss.status).toBe('active');
+    expect(w.weekLog.at(-1)).toContain('0 arrested');
+    expect(w.crimes).toHaveLength(0);
   });
 
   it('charges a wanted man caught at the office with his own crime; only an accountant with tax evasion', () => {
@@ -232,7 +228,7 @@ describe("who makes the arrest (0x49A530's callers) and its edge", () => {
     expect(seen(-64)).toEqual(['resists']);          // -29..2
   });
 
-  it('lets a policeman on the street take a man in by the contest, with his team', () => {
+  it('lets a policeman on the street take a man in without his remote teammates', () => {
     const { w, player } = city();
     const [hood, mate] = Object.values(w.people).filter(p => p.gangId === player.id && p.id !== player.bossId).slice(0, 2);
     const cop = Object.values(w.people).find(p => p.role === 'police')!;
@@ -243,7 +239,7 @@ describe("who makes the arrest (0x49A530's callers) and its edge", () => {
     hood.skills.intelligence = 5;                    // always arrested
     expect(streetArrest(w, new Rng(3), cop, hood)).toBe('arrested');
     expect(hood.status).toBe('arrested');
-    expect(mate.status).toBe('arrested');            // his team goes with him
+    expect(mate.status).toBe('active');
   });
 
   it('turns one who resists on the officer and sends one who breaks away home', () => {
@@ -564,7 +560,7 @@ describe('the agent investigation (order 0x21, 0x5844A0, 0x580360)', () => {
 
 describe('a member own FBI suspicion (+0x7C: 0x4DB700, 0x460300, the member pass)', () => {
   function men(w: WorldState, g: Gang) {
-    const hoods = Object.values(w.people).filter(p => p.gangId === g.id && p.id !== g.bossId && p.role === 'hood').slice(0, 2);
+    const hoods = Object.values(w.people).filter(p => p.gangId === g.id && p.id !== g.bossId && p.role === 'hood').slice(0, 3);
     for (const p of hoods) { p.status = 'active'; p.teamId = null; delete p.crimeSuspicion; delete p.fbiWarrant; }
     return hoods;
   }
@@ -573,13 +569,15 @@ describe('a member own FBI suspicion (+0x7C: 0x4DB700, 0x460300, the member pass
       victimId, witnesses: [], arrestRisk: .5, reported: true });
   }
 
-  it('adds the suspicion of a crime above 59 to the man and his team, less for police and gangster victims', () => {
+  it('adds the suspicion of a crime above 59 to the man and only his recorded accomplices, less for police and gangster victims', () => {
     const { w, player, ai } = city();
-    const [a, b] = men(w, player);
-    a.teamId = b.teamId = 9002;
+    const [a, b, idle] = men(w, player);
+    a.teamId = b.teamId = idle.teamId = 9002;
     const citizen = Object.values(w.people).find(p => p.role === 'citizen')!;
     crime(w, player, a.id, 'kill', citizen.id);
+    w.crimes.at(-1)!.accompliceIds = [b.id];
     heavyCrimeSuspicion(w);
+    expect(idle.crimeSuspicion).toBeUndefined();
     expect(a.crimeSuspicion).toBe(100);
     expect(b.crimeSuspicion).toBe(100);                          // his team too
     w.crimes.length = 0; delete a.crimeSuspicion; delete b.crimeSuspicion; a.teamId = b.teamId = null;
@@ -633,7 +631,7 @@ describe('a member own FBI suspicion (+0x7C: 0x4DB700, 0x460300, the member pass
     expect(() => validateSaveWorld(bad)).toThrow(/personal FBI suspicion/);
   });
 
-  it('serves a member warrant: arrested with his team, charged with his latest crime', () => {
+  it('serves a member warrant: only the named suspect is arrested, charged with his latest crime', () => {
     const { w, player } = city();
     const [a, b] = men(w, player);
     a.teamId = b.teamId = 9003;
@@ -644,9 +642,9 @@ describe('a member own FBI suspicion (+0x7C: 0x4DB700, 0x460300, the member pass
     const before = w.crimes.length;
     serveAccountantWarrants(w, new Rng(2));
     expect(a.status).toBe('arrested');
-    expect(b.status).toBe('arrested');
+    expect(b.status).toBe('active');
     expect(a.fbiWarrant).toBeUndefined();
-    expect(w.crimes.slice(before).filter(c => c.kind === 'torch').map(c => c.perpetratorId).sort()).toEqual([a.id, b.id].sort());
+    expect(w.crimes.slice(before).filter(c => c.kind === 'torch').map(c => c.perpetratorId).sort()).toEqual([a.id]);
   });
 
   it('does not count the charge laid at an arrest as a fresh crime', () => {
@@ -662,7 +660,7 @@ describe('a member own FBI suspicion (+0x7C: 0x4DB700, 0x460300, the member pass
     serveAccountantWarrants(w, new Rng(2));
     expect(a.status).toBe('arrested');
     const charges = w.crimes.filter(c => c.week === w.week && c.kind === 'kill');
-    expect(charges.map(c => c.perpetratorId).sort()).toEqual([a.id, b.id].sort());
+    expect(charges.map(c => c.perpetratorId).sort()).toEqual([a.id]);
     expect(charges.every(c => c.charge)).toBe(true);
     heavyCrimeSuspicion(w);
     expect(a.crimeSuspicion).toBeUndefined();

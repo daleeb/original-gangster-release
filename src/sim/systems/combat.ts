@@ -234,6 +234,8 @@ export function tickCombat(
         const gang = w.gangs[b.gangId];
         if (!gang) continue;
         if (onGangPayroll(a, gang.id) || a.bribedBy === gang.id) continue;
+        // A hostile officer or the FBI bonus alone cannot make a bystander wanted.
+        if (b.wanted <= 0 && !b.fbiWarrant) continue;
         const opinion = a.opinion[gang.id] ?? 0;
         const d2 = dist2(a.pos, b.pos);
         if (d2 > 26 * 26) continue;

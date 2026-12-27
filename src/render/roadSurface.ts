@@ -154,6 +154,18 @@ export class RoadSurfaceMaterial extends THREE.MeshStandardMaterial {
           vec2 streetIndex = floor(roadGrid + 0.5);
           vec2 streetOffset = vRoadPosition - streetIndex * ${CELL.toFixed(1)};
           vec3 roadColour = texture2D(roadAsphalt, vec2(vRoadPosition.x, -vRoadPosition.y) / ${ROAD_ASPHALT_METRES.toFixed(1)}).rgb;
+          // Accumulated soot at the gutter and two wheel tracks per lane.
+          // Fade the tracks through junctions and below pixel resolution.
+          vec2 axisDistance = abs(streetOffset);
+          float crossStreet = max(axisDistance.x, axisDistance.y);
+          float offset = min(axisDistance.x, axisDistance.y);
+          float halfRoad = max(roadMaskFrom + 1.4, 1.0);
+          float lane = abs(offset - halfRoad * 0.5);
+          float track = 1.0 - smoothstep(0.05, 0.44, abs(lane - 0.74));
+          float straightRoad = smoothstep(halfRoad, halfRoad + 4.0, crossStreet);
+          float detail = 1.0 - smoothstep(0.15, 0.7, length(fwidth(vRoadPosition)));
+          float gutter = smoothstep(halfRoad - 1.3, halfRoad, offset);
+          roadColour *= 1.0 - straightRoad * (track * 0.075 * detail + gutter * 0.24);
           // Rails differ by avenue. Analytic edges stay sharp without another city-size image.
           vec2 railDistance = abs(abs(streetOffset) - 0.72);
           vec2 aa = max(fwidth(vRoadPosition), vec2(0.001));
@@ -187,7 +199,7 @@ export class RoadSurfaceMaterial extends THREE.MeshStandardMaterial {
           diffuseColor.rgb *= mix(painted / 12.92, pow((painted + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), painted));
         `);
     };
-    this.customProgramCacheKey = () => 'og-road-detail-v6';
+    this.customProgramCacheKey = () => 'og-road-detail-v7';
   }
 
   override dispose(): void {

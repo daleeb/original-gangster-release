@@ -16,7 +16,7 @@ import { MINUTES_PER_WEEK, ORDERS, ORDER_GROUPS } from '../../sim/constants';
 import type { ID, Order, Team, WorldState } from '../../sim/types';
 import { buildingName, money, placeName } from '../../sim/world';
 import { buildingMapIntel, knownShopkeeper } from '../../sim/mapIntel';
-import { ConfirmDialog, Dial, Empty, Hint, Icon, Kicker, Pill, SkillList, Stamp } from '../common';
+import { ConfirmDialog, Dial, Empty, Hint, Icon, Kicker, Pill, SkillList, Stars, Stamp } from '../common';
 import { Portrait } from '../Portrait';
 import { resourceDragProps, useResourceDrop } from '../resourceDrag';
 import { Advisor } from './Advisor';
@@ -212,6 +212,7 @@ export function LieutenantsTab() {
             <div style={{ minWidth: 0 }}>
               <div className="row" style={{ gap: 12, alignItems: 'center' }}>
                 <h3 className={lt.pay < lt.payDemand ? 'unhappy' : ''}>{lt.name}</h3>
+                <span title="Organization"><Stars value={lt.skills.organization} /></span>
                 <Dial pct={timePct} size={36} />
               </div>
               <div className="counters">

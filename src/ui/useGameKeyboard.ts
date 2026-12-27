@@ -156,17 +156,21 @@ export function useGameKeyboard() {
           speedDown();
           break;
         case 'Insert':
-          cameraApi.ref?.setZoom(VIEW_ZOOM.plan);
+          if (s.sim?.world.phase === 'week') useGame.setState({weekPlan: !s.weekPlan, followSelected: false});
+          else cameraApi.ref?.setZoom(VIEW_ZOOM.plan);
           break;
         case 'Home':
+          if (s.weekPlan) useGame.setState({weekPlan: false});
           cameraApi.ref?.setZoom(VIEW_ZOOM.roof);
           break;
         case 'PageUp':
+          if (s.weekPlan) useGame.setState({weekPlan: false});
           cameraApi.ref?.setZoom(VIEW_ZOOM.street);
           break;
         case ' ': {
           // Leave the space bar alone when it is being used to press a button.
           if (target && (target.tagName === 'BUTTON' || target.tagName === 'A')) break;
+          if (s.weekPlan) useGame.setState({weekPlan: false});
           const z = cameraApi.ref?.getZoom() ?? 3;
           cameraApi.ref?.setZoom(viewForZoom(z) === 'street' ? VIEW_ZOOM.roof : VIEW_ZOOM.street);
           e.preventDefault();

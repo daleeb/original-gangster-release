@@ -9,7 +9,7 @@ import { finishTradingRestarts } from './businessState';
 import { validateSaveWorld, validateSaveWorldResponsive } from './saveSchema';
 import { canGoStraight, rolloverOrders } from './api';
 import { planGang } from './ai';
-import { createWorld } from './citygen';
+import { createWorld, distinguishPortrait } from './citygen';
 import { repairLegacyStreetSpawns } from './streetPlacement';
 import { closeFinances, currentFinances, openFinances } from './finances';
 import { finalScore, recordScorePeaks, scoreMeasures } from './scoring';
@@ -19,7 +19,7 @@ import { buildingValue, releaseGangHoldings, standingBlocks } from './execution'
 import { MINUTES_PER_SECOND, MINUTES_PER_WEEK, ORDERS } from './constants';
 import { addMessage, addNews } from './events';
 import { beginWeekOrders, disbandTeam, promoteToLieutenant, replaceLieutenant, tickOrders } from './execution';
-import { Rng } from './rng';
+import { Rng, PlayRng } from './rng';
 import { allocateWeapons } from './weapons';
 import { tickAmbient } from './systems/ambient';
 import { scanStreetSlice, tickTraffic, trafficContext } from './traffic';
@@ -67,7 +67,9 @@ export class Sim {
     observeTargetRace(world, undefined, 'initial');
     if (!this.resolveImmediateOutcome()) this.planAi();
     recordScorePeaks(this.world);
-    this.world.rngState = this.rng.state;
+    // World::load starts the play stream after deterministic spawn rolls.
+    if (world.cityLayout?.original) this.rng = new PlayRng(options.seed);
+    this.rng.saveTo(world);
   }
 
   static fromSave(state: WorldState): Sim {
@@ -86,8 +88,7 @@ export class Sim {
     earlySteps.clear(); driveFrom.clear();
     const sim = Object.create(Sim.prototype) as Sim;
     sim.world = state;
-    sim.rng = new Rng(state.options.seed);
-    sim.rng.state = state.rngState;
+    sim.rng = state.rngHigh == null ? new Rng(state.rngState) : new PlayRng(state.options.seed, state);
     sim.accumulator = 0;
     for (const gang of Object.values(state.gangs)) {
       if (!gang.finances) openFinances(state, gang, true);
@@ -195,7 +196,7 @@ export class Sim {
     if (w.phase !== 'week') return;
     if (w.settlementStage != null && Number.isFinite(budgetMs)) {
       this.endWeekStep();
-      w.rngState = this.rng.state;
+      this.rng.saveTo(w);
       return;
     }
 
@@ -203,7 +204,7 @@ export class Sim {
     // 10/3 minutes a second is not exact in binary: 0.3 s × 10/3 comes to
     // 0.9999… A millionth of a minute's tolerance keeps whole minutes whole.
     let steps = Math.floor(this.accumulator + 1e-6);
-    if (steps <= 0) { this.ambientSlices(false); w.rngState = this.rng.state; return; }
+    if (steps <= 0) { this.ambientSlices(false); this.rng.saveTo(w); return; }
     this.accumulator = Math.max(0, this.accumulator - steps);
     // Never let a stall turn into a thousand-tick catch-up.
     steps = Math.min(steps, 240);
@@ -218,7 +219,7 @@ export class Sim {
       }
     }
     this.ambientSlices(true);
-    w.rngState = this.rng.state;
+    this.rng.saveTo(w);
   }
 
   /**
@@ -229,14 +230,14 @@ export class Sim {
   runFlatOut(budgetMs: number, stop?: () => boolean): void {
     const w = this.world;
     if (w.phase !== 'week') return;
-    if (w.settlementStage != null) { this.endWeekStep(); w.rngState = this.rng.state; return; }
+    if (w.settlementStage != null) { this.endWeekStep(); this.rng.saveTo(w); return; }
     this.accumulator = 0;
     const deadline = performance.now() + budgetMs;
     do {
       this.tickOnce(true);
       if (w.phase !== 'week' || w.settlementStage != null || stop?.()) break;
     } while (performance.now() < deadline);
-    w.rngState = this.rng.state;
+    this.rng.saveTo(w);
   }
 
   /** Work held over from the last tick (score peaks): done before anything else reads or changes the world. */
@@ -244,7 +245,7 @@ export class Sim {
     // Planning-desk actions (an interrogation, a snitch's tip) draw from the
     // stream outside advance(); a save must carry where the stream really is,
     // or a reload replays (and re-rolls) them.
-    this.world.rngState = this.rng.state;
+    this.rng.saveTo(this.world);
     if (!this.peaksDue) return;
     this.peaksDue = false;
     recordScorePeaks(this.world);
@@ -317,7 +318,7 @@ export class Sim {
     if (w.phase !== 'week') return;
     let guard = 0;
     while (w.phase === 'week' && guard++ < MINUTES_PER_WEEK + 10) this.tickOnce();
-    w.rngState = this.rng.state;
+    this.rng.saveTo(w);
   }
 
   /** Run complete ticks within a small UI budget. Tick/RNG order is unchanged. */
@@ -327,7 +328,7 @@ export class Sim {
     do {
       this.tickOnce(true);
     } while (this.world.phase === 'week' && this.world.settlementStage == null && performance.now() < deadline);
-    this.world.rngState = this.rng.state;
+    this.rng.saveTo(this.world);
   }
 
   // ------------------------------------------------------------ end of week
@@ -565,6 +566,7 @@ export class Sim {
             !gang.recruitIds.includes(p.id),
         );
         for (let i = 0; i < Math.min(2, willing.length); i++) {
+          distinguishPortrait(w, gang, willing[i]);
           gang.recruitIds.push(willing[i].id);
         }
         if (willing.length && gang.isPlayer) {

@@ -38,7 +38,7 @@ class AudioEngine {
   private noiseBuffer: AudioBuffer | null = null;
   private started = false;
   private track: MusicTrack | null = null;
-  private playing: { track: MusicTrack; src: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private playing: { track: MusicTrack; cue: MusicTrack; src: AudioBufferSourceNode; gain: GainNode } | null = null;
 
   private prefs = readPrefs();
   musicVolume = this.prefs.music;
@@ -109,17 +109,30 @@ class AudioEngine {
     this.fadeOutRecorded();
   }
 
-  /**
-   * Play a piece of the score, crossfading from whatever is playing. The
-   * recorded track loops; until it has loaded, the procedural band plays.
-   */
+  /** Each screen opens with its theme, then rotates through the loaded score. */
   music(track: MusicTrack): void {
     this.ensure();
     this.track = track;
     if (!this.ctx || !this.musicGain || !this.noiseBuffer) return;
     if (!(track === 'menu' ? this.prefs.menuMusic : this.prefs.gameMusic)) { this.silenceMusic(); return; }
     if (this.playing?.track === track) return;
-    const buf = sample(TRACKS[track]);
+    this.playCue(track, track);
+  }
+
+  nextTrack(): void {
+    const track = this.track;
+    if (!track || !(track === 'menu' ? this.prefs.menuMusic : this.prefs.gameMusic)) return;
+    const list: MusicTrack[] = ['planning', 'week', 'menu'];
+    const start = list.indexOf(this.playing?.cue ?? track);
+    for (let i = 1; i <= list.length; i++) {
+      const cue = list[(start + i) % list.length];
+      if (sample(TRACKS[cue])) { this.playCue(track, cue); return; }
+    }
+  }
+
+  private playCue(track: MusicTrack, cue: MusicTrack): void {
+    if (!this.ctx || !this.musicGain || !this.noiseBuffer) return;
+    const buf = sample(TRACKS[cue]);
     if (!buf) {
       if (!this.playing && !this.started) {
         this.started = true;
@@ -131,13 +144,17 @@ class AudioEngine {
     if (this.started) { this.band?.stop(); this.started = false; }
     this.fadeOutRecorded();
     const now = this.ctx.currentTime;
-    const src = this.ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+    const src = this.ctx.createBufferSource(); src.buffer = buf;
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.exponentialRampToValueAtTime(1, now + CROSSFADE);
     src.connect(gain).connect(this.musicGain);
     src.start(now);
-    this.playing = { track, src, gain };
+    this.playing = { track, cue, src, gain };
+    src.onended = () => {
+      if (this.playing?.src !== src) return;
+      this.nextTrack();
+    };
   }
 
   /** The score for a game screen: the planning band, which music() may change with the phase. */
@@ -157,6 +174,7 @@ class AudioEngine {
     p.gain.gain.cancelScheduledValues(now);
     p.gain.gain.setValueAtTime(Math.max(0.0001, p.gain.gain.value), now);
     p.gain.gain.exponentialRampToValueAtTime(0.0001, now + CROSSFADE);
+    p.src.onended = null;
     p.src.stop(now + CROSSFADE + 0.05);
     this.playing = null;
   }

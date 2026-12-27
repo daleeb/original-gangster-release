@@ -436,8 +436,7 @@ function takeIntoCustody(w: WorldState, p: Person, gangId: ID, kind: string, bui
  * duty: he faces the arrest contest, and an arrest charges him with tax
  * evasion and spends the warrant. Resisting or breaking away leaves it
  * standing for the week after. A member wanted by the member pass
- * (`memberWarrants`) is served the same way; an arrest takes his team with
- * him (0x49A530) and charges them with his latest recorded crime.
+ * (`memberWarrants`) is served the same way; each warrant names one suspect.
  */
 export function serveAccountantWarrants(w: WorldState, rng: Rng): void {
   const agent = w.fbiIds.map(id => w.people[id]).find(p => p?.status === 'active');
@@ -445,21 +444,18 @@ export function serveAccountantWarrants(w: WorldState, rng: Rng): void {
   const wanted = peopleList(w).filter(p => p.fbiWarrant && WARRANT_ROLES.has(p.role) && p.status === 'active' && p.gangId != null && w.gangs[p.gangId])
     .sort((a, b) => a.id - b.id);
   for (const p of wanted) {
-    if (p.status !== 'active') continue;   // taken in with a wanted team-mate
     const gang = w.gangs[p.gangId!];
     const accountant = p.role === 'accountant';
     const who = accountant ? 'accountant' : 'man';
     // One agent comes for him: a squad of one.
-    const team = teamMates(w, p), mates = accountant ? [] : team;
+    const team = teamMates(w, p);
     const outcome = arrestContest(rng, p, arrestEdge(1, team.length));
     if (outcome === 'arrested') {
       // A member wanted for his own suspicion (0x4F6088) answers for the
-      // latest crime on his record; his team goes with him (0x49A530).
+      // latest crime on his record.
       const kind = accountant ? 'taxEvasion' : latestCrimeKind(w, p);
-      for (const q of [p, ...mates]) {
-        takeIntoCustody(w, q, gang.id, kind, null, agent);
-        delete q.fbiWarrant;
-      }
+      takeIntoCustody(w, p, gang.id, kind, null, agent);
+      delete p.fbiWarrant;
       w.weekLog.push(`Federal agents arrested ${p.name}, ${who === 'man' ? 'of' : 'accountant to'} ${gang.name}, for ${describeCrime(kind)}.`);
       if (gang.isPlayer) addMessage(w, 'police', `Federal agents arrested your ${who}, ${p.name}.`, p.pos, agent.id);
     } else {
@@ -473,7 +469,7 @@ export function serveAccountantWarrants(w: WorldState, rng: Rng): void {
 /** The kind of the last crime on a man's record (remake mapping for the
  * charge a wanted member answers to); racketeering when none is kept. */
 function latestCrimeKind(w: WorldState, p: Person): string {
-  for (let i = w.crimes.length - 1; i >= 0; i--) if (w.crimes[i].perpetratorId === p.id) return w.crimes[i].kind;
+  for (let i = w.crimes.length - 1; i >= 0; i--) if (w.crimes[i].perpetratorId === p.id || w.crimes[i].accompliceIds?.includes(p.id)) return w.crimes[i].kind;
   return 'racketeering';
 }
 
@@ -619,23 +615,18 @@ export function heavyCrimeSuspicion(w: WorldState): void {
     if (!p || !gang) continue;
     const victim = c.victimId == null ? undefined : w.people[c.victimId];
     // 0x4DB700 files nothing against himself or one of his own team.
-    if (victim && (victim.id === p.id || p.teamId != null && victim.teamId === p.teamId && victim.gangId === p.gangId)) continue;
+    if (victim && (victim.id === p.id || c.accompliceIds?.includes(victim.id))) continue;
     // fileCrime step 1: an owner never files a smash-up against himself.
     if (victim?.role === 'owner' && c.kind === 'smashUp') continue;
     const rise = victim && (victim.role === 'police' || victim.role === 'policeChief') ? s >> 1
       : victim && (victim.role === 'hood' || victim.role === 'lieutenant') ? Math.trunc(s / 10) : s;
-    for (const q of [p, ...crew(w, p)]) {
+    for (const id of new Set([p.id, ...c.accompliceIds ?? []])) {
+      const q = w.people[id];
+      if (!q || q.gangId !== gang.id || q.status === 'dead') continue;
       if (q.id === gang.bossId) gang.fbiTotal = Math.min(255, (gang.fbiTotal ?? 0) + rise);
       else q.crimeSuspicion = Math.min(0x7FFF, (q.crimeSuspicion ?? 0) + rise);
     }
   }
-}
-
-/** The rest of a man's team, free or not (the list at +0x114). */
-function crew(w: WorldState, p: Person): Person[] {
-  if (p.teamId == null) return [];
-  return peopleList(w).filter(q => q.id !== p.id && q.teamId === p.teamId && q.gangId === p.gangId && q.status !== 'dead')
-    .sort((a, b) => a.id - b.id);
 }
 
 /** Every person's weekly turn (0x460300, person vt+0x50) takes a tenth off
@@ -693,8 +684,8 @@ function opponentsFactor(w: WorldState, gang: Gang): number {
  * intelligence raises the tolerated ratio, by two thirds for the player.
  */
 export function originalSuspicionRise(w: WorldState, gang: Gang): number {
-  const income = currentFinances(w, gang).income;
-  const premises = Math.trunc(income.legal + income.illegal), office = Math.trunc(income.protection + income.other);
+  const { income, assetProceeds = 0 } = currentFinances(w, gang);
+  const premises = Math.trunc(income.legal + income.illegal), office = Math.trunc(income.protection + income.other - assetProceeds);
   if (office < 0) return 0;
   const base = Math.max(100, Math.trunc(premises * opponentsFactor(w, gang) / 10));
   const accountant = availableSpecialist(w, gang, 'accountant');
@@ -719,6 +710,7 @@ function originalWeeklySuspicion(w: WorldState, gang: Gang): void {
   total = Math.min(255, total + rise);
   gang.fbiTotal = total;
   gang.suspicion = total * 100 / 255;
+  if (w.people[gang.bossId]?.status !== 'active') return;
   if (total <= FBI_CASE_THRESHOLD || gang.fbiRaidWeek != null || !headquarters(w, gang.id)) return;
   gang.fbiRaidWeek = w.week + 1;
   w.weekLog.push(`The FBI opened a case against ${gang.name}.`);
@@ -750,11 +742,12 @@ export function arrestEdge(squad: number, team: number): number {
   return squad - 1 > side ? 64 : side > squad + 3 ? -64 : 0;
 }
 
-/** The rest of a man's team, whom an arrest takes with him (0x49A530). */
+/** Working party at the encounter, independent of the planning roster. */
 function teamMates(w: WorldState, p: Person): Person[] {
-  if (p.teamId == null) return [];
-  return peopleList(w).filter(q => q.id !== p.id && q.teamId === p.teamId && q.gangId === p.gangId && q.status === 'active')
-    .sort((a, b) => a.id - b.id);
+  const order = p.orderId == null ? undefined : w.orders[p.orderId];
+  if (!order) return [];
+  return order.assignedIds.map(id => w.people[id]).filter(q => q && q !== p && q.orderId === order.id &&
+    q.gangId === p.gangId && q.status === 'active' && dist(q.pos, p.pos) <= 26);
 }
 
 /**
@@ -765,7 +758,7 @@ function teamMates(w: WorldState, p: Person): Person[] {
  * 0x5867D0 (squad vtable 0x77FE6C, reached from the message handler
  * 0x58341F). So ordinary police arrests use the same contest. Remake
  * mapping: the squad is the officers of his service within 26 m of the man,
- * the one making the arrest included. Arrested: he and his team are taken in.
+ * the one making the arrest included. Each suspect is booked individually.
  * Resists: he turns on the officer (vt+0x14C). Breaks away: goal 0xD to his
  * gang's office (gang +0x2D6), i.e. he runs for home.
  */
@@ -779,12 +772,14 @@ export function streetArrest(w: WorldState, rng: Rng, officer: Person, p: Person
   const gang = p.gangId == null ? undefined : w.gangs[p.gangId];
   const by = officer.role === 'fbi' ? 'the FBI' : 'the police';
   if (outcome === 'arrested') {
-    for (const q of [p, ...mates]) {
-      outOfCar(w, q);
-      q.status = 'arrested'; q.buildingId = null; q.inVehicle = false;
-      q.orderId = null; q.streetOrder = null; clearDestination(q);
-      if (gang?.isPlayer) addMessage(w, 'police', `${q.name} has been arrested by ${by}.`, q.pos, q.id);
+    if (p.fbiWarrant && gang) {
+      takeIntoCustody(w, p, gang.id, p.role === 'accountant' ? 'taxEvasion' : latestCrimeKind(w, p), null, officer);
+      delete p.fbiWarrant;
+    } else {
+      p.status = 'arrested'; p.buildingId = null; p.inVehicle = false;
+      p.orderId = null; p.streetOrder = null; clearDestination(p);
     }
+    if (gang?.isPlayer) addMessage(w, 'police', `${p.name} has been arrested by ${by}.`, p.pos, p.id);
   } else if (outcome === 'resists') {
     p.streetOrder = { type: 'assault', targetPersonId: officer.id, pos: null };
     if (gang?.isPlayer) addMessage(w, 'police', `${p.name} resisted arrest by ${by}.`, p.pos, p.id);
@@ -797,19 +792,15 @@ export function streetArrest(w: WorldState, rng: Rng, officer: Person, p: Person
   return outcome;
 }
 
-/** Original city: the squad sent on a case (0x4F6ED0) puts a warrant on
- * every gang member standing in the boss's cell; here it confronts whoever of
- * the gang is in the office or at its door. The case is spent either way.
- * Each person there faces the arrest contest (the raid sweep 0x585CB0 calls
- * 0x49A530 for each gangster in the cell), with the squad's head count
- * against his team's; one arrest takes his whole team with him, wherever
- * they are, as in the original. */
+/** JusticeSystem::fbi_weekly_plan names only the leader in the solved
+ * extortion case. Other people at the office need their own warrant. */
 export function raidHeadquarters(w: WorldState, rng: Rng, b: Building, agent?: Person): void {
   const gang = b.ownerGangId == null ? undefined : w.gangs[b.ownerGangId];
   if (!gang || gang.fbiRaidWeek == null) return;
   delete gang.fbiRaidWeek;
   const door = buildingDoor(w, b);
   const found = peopleList(w).filter(p => p.gangId === gang.id && p.status === 'active' &&
+    (p.id === gang.bossId || p.fbiWarrant) &&
     (p.buildingId === b.id || (!p.inVehicle && dist(p.pos, door) <= 12)))
     .sort((a, c) => a.id - c.id);
   const taken: Person[] = [];
@@ -833,8 +824,6 @@ export function raidHeadquarters(w: WorldState, rng: Rng, b: Building, agent?: P
     const outcome = arrestContest(rng, p, arrestEdge(squad, teamMates(w, p).length));
     if (outcome === 'arrested') {
       arrest(p);
-      if (p.teamId != null) for (const q of peopleList(w))
-        if (q.teamId === p.teamId && q.gangId === gang.id) arrest(q);
     } else if (outcome === 'resists') {
       resisted++;
       if (agent && agent.status === 'active') p.streetOrder = { type: 'assault', targetPersonId: agent.id, pos: null };

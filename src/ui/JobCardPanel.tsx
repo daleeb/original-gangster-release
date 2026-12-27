@@ -8,10 +8,14 @@ import { BUILDING_BY_ID, ILLEGAL_TYPES, ESTABLISHABLE_TYPES, coverQuality } from
 import { buildingValue, expandTargets, fitsWeek, weekCharge } from '../sim/execution';
 import { SKILL_LABELS, type ID } from '../sim/types';
 import { donationAmount } from '../sim/charity';
+import { bookingProblem } from '../sim/api';
+import { fitsRoster } from '../sim/groupTime';
 import { crewHasFirearm, crewPeople, orderStaffing, readyForPlanning } from '../sim/orderStaffing';
 import { orderSkill, orderSkillText } from '../sim/orderSkills';
 import { buildingName, buildingsOfBlock, money, placeName } from '../sim/world';
 import { buildingMapIntel, knownShopkeeper } from '../sim/mapIntel';
+import { streetLocation } from '../sim/cityLayout';
+import { whereaboutsUnknown } from '../sim/execution';
 import { Icon, Kicker, Rivets, Stars } from './common';
 
 /** Who a Recruit order can look for, and where each kind is found. */
@@ -62,6 +66,10 @@ export function JobCardPanel() {
   const prompt = (() => {
     switch (def.target) {
       case 'person':
+        if (person && jc.type === 'kill' && !whereaboutsUnknown(gang, person)) {
+          const site = person.buildingId == null ? null : w.buildings[person.buildingId];
+          return [person.name, site && buildingName(w, site.id), streetLocation(w, person.pos)].filter(Boolean).join(' · ');
+        }
         return person ? `Target: ${person.name}` : 'Click their highlighted building, or choose a person from the Clipboard.';
       case 'building':
         return jc.buildingIds.length ? `Target: ${buildingName(w, jc.buildingIds[0])}` : 'Click a site on the map.';
@@ -98,6 +106,14 @@ export function JobCardPanel() {
   const ranked = [...people].sort((a, b) => Number(readyForPlanning(w, b)) - Number(readyForPlanning(w, a)) || suited(b) - suited(a));
   const skillNote = (p: (typeof people)[number]) => [...new Set([...def.skills, ...(def.armedSkills ?? [])])].map((k) => `${SKILL_LABELS[k]} ${p.skills[k]}★`).join(' · ');
 
+  const ratedFronts = blockFronts.filter(f => f.id === chosenFront?.id);
+  const coverStars = (id: string) => {
+    if (!blockFronts.length) return '';
+    const best = Math.max(...(ratedFronts.length ? ratedFronts : blockFronts).map(f => coverQuality(id, f.typeId)));
+    const stars = Math.round(best * 5);
+    return ' · ' + '★'.repeat(stars) + '☆'.repeat(5 - stars);
+  };
+
   const canConfirm = (() => {
     if (!team || staffing?.reason) return false;
     if (shortBy > 0) return false;
@@ -118,12 +134,12 @@ export function JobCardPanel() {
   const opts = jc.type === 'donate' && land && previous?.targetBuildingIds[0] !== land.id
     ? { ...jc.opts, amount: donationAmount(w, land) } : jc.opts;
   const draft = previewOrder(w, gang.id, { ...jc, opts });
-  const dispatchIssue = staffing?.reason ?? (jc.type==='export'&&!team?.vehicles.truck ? 'Allocate a truck to this crew to export goods.' : null);
+  const dispatchIssue = staffing?.reason ?? (draft ? bookingProblem(w, draft, jc.editingOrderId) : null) ?? (jc.type==='export'&&!team?.vehicles.truck ? 'Allocate a truck to this crew to export goods.' : null);
   const estimate = draft ? (clockMinutes(draft.estimatedMinutes) / 60).toFixed(1) + 'h estimated crew time' : 'Choose a crew';
   // The crew's week is its people's time: a job for one man of five takes a fifth of what it would with all five on it.
   const committed = Math.max(0, (team?.timeUsed ?? 0) - (team && previous ? weekCharge(w, team, previous) : 0));
   const charge = team && draft ? weekCharge(w, team, draft) : 0;
-  const exceedsBudget = !!team && !!draft && !fitsWeek(w, team, draft, committed);
+  const exceedsBudget = !!team && !!draft && (!fitsWeek(w, team, draft, committed) || !fitsRoster(w, team, draft, jc.editingOrderId));
 
   const send = (buildingIds: number[], blockIds: number[]) => {
     const res = act((s) => {
@@ -268,11 +284,14 @@ export function JobCardPanel() {
           {jc.type === 'setUpBusiness' && land && (
             <div>
               <Kicker style={{ marginBottom: 6 }}>{isCentreLot ? 'Illegal business · centre lot' : 'Legal business'}</Kicker>
+              {isCentreLot && blockFronts.length > 0 && <div className="tiny muted">
+                Stars show cover with {ratedFronts.length ? buildingName(w, ratedFronts[0].id) : 'the best available front'}.
+              </div>}
               <select aria-label="Business type" className="text-input" value={jc.opts.businessTypeId ?? ''} onChange={(e) => updateOpts({ businessTypeId: e.target.value })}>
                 <option value="">Choose a business…</option>
                 {(isCentreLot ? ILLEGAL_TYPES.filter((t) => t.id !== 'office') : ESTABLISHABLE_TYPES).map((t) => (
                   <option key={t.id} value={t.id}>
-                    {t.name} — {money(t.cost)}
+                    {t.name} — {money(t.cost)}{isCentreLot && coverStars(t.id)}
                   </option>
                 ))}
               </select>

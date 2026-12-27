@@ -75,7 +75,7 @@ describe('Monday-to-Friday financial reports', () => {
     sim.launchWeek();
     expect(gang.lastWeekCosts.purchases).toBe(100);
     reconciles(gang.finances!);
-  }, 60000);
+  });
 
   it('reports only wages and retainers actually paid when money runs short', () => {
     const sim = create(), gang = sim.playerGang, w = sim.world;

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="178" height="42" viewBox="0 0 178 42">
+  <title>Download game</title>
+  <rect x="1" y="1" width="176" height="40" rx="20" fill="#102b2e" stroke="#bb9159" stroke-width="2"/>
+  <path fill="#fae6bb" fill-rule="evenodd" d="M22 12h3v10h5l-6.5 7-6.5-7h5ZM16 30h15v2H16Z"/>
+  <text x="42" y="26" font-family="Arial,Helvetica,sans-serif" font-size="15" font-weight="bold" fill="#fae6bb">Download game</text>
+</svg>

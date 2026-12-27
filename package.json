@@ -1,12 +1,12 @@
 {
   "name": "original-gangster",
   "private": true,
-  "version": "1.0.8",
+  "version": "1.1.0",
   "type": "module",
   "engines": {
-    "node": "^20.19.0 || ^22.12.0 || >=24.0.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
-  "packageManager": "npm@11.6.2",
+  "packageManager": "npm@11.17.0",
   "description": "An HD reimagining of Gangsters: Organized Crime (1998)",
   "license": "MIT",
   "scripts": {
@@ -29,6 +29,11 @@
     "build:release": "npm run build && node scripts/optimize-art.mjs dist/art"
   },
   "dependencies": {
+    "@fontsource/barlow": "^6.0.0",
+    "@fontsource/barlow-condensed": "^6.0.0",
+    "@fontsource/bodoni-moda": "^6.0.0",
+    "@fontsource/cinzel": "^6.0.0",
+    "@fontsource/special-elite": "^6.0.0",
     "@wolffo/three-fire": "1.4.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
@@ -45,15 +50,15 @@
     "@types/react-dom": "^18.3.1",
     "@types/three": "^0.169.0",
     "@vitejs/plugin-react": "^5.2.0",
-    "electron": "^44.4.5",
-    "electron-builder": "^26.15.3",
+    "electron": "44.13.3",
+    "electron-builder": "27.0.0-alpha.18",
     "fake-indexeddb": "^6.2.4",
     "playwright": "1.62.1",
     "sharp": "^0.35.5",
-    "tar": "^7.5.22",
+    "tar": "^8.2.2",
     "typescript": "^5.6.3",
-    "vite": "^7.3.6",
-    "vitest": "^4.1.11"
+    "vite": "^7.3.8",
+    "vitest": "^4.1.12"
   },
   "main": "electron/main.cjs",
   "build": {
@@ -62,12 +67,6 @@
     "directories": {
       "output": "release"
     },
-    "files": [
-      "dist/**/*",
-      "electron/**/*",
-      "package.json",
-      "!node_modules/**/*"
-    ],
     "asar": true,
     "win": {
       "target": [
@@ -91,6 +90,24 @@
       ],
       "category": "Game"
     },
-    "icon": "public/art/brand/favicon-512.png"
-  }
+    "icon": "public/art/brand/favicon-512.png",
+    "fileOptions": {
+      "files": [
+        "dist/**/*",
+        "electron/**/*",
+        "package.json",
+        "!node_modules/**/*"
+      ]
+    },
+    "publish": null
+  },
+  "overrides": {
+    "@electron/rebuild": {
+      "node-gyp": "13.2.0"
+    }
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  },
+  "author": "daleeb"
 }

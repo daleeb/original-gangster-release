@@ -53,6 +53,16 @@
             "type": "number"
           }
         },
+        "rngHigh": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
         "week": {
           "optional": false,
           "shape": {
@@ -3698,6 +3708,36 @@
     },
     "T59": {
       "object": {
+        "unpaidCosts": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "assetProceeds": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "type": "number"
+              }
+            ]
+          }
+        },
+        "missedCollections": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T3"
+              }
+            ]
+          }
+        },
         "week": {
           "optional": false,
           "shape": {
@@ -4585,6 +4625,16 @@
     },
     "T76": {
       "object": {
+        "accompliceIds": {
+          "optional": true,
+          "shape": {
+            "union": [
+              {
+                "ref": "T3"
+              }
+            ]
+          }
+        },
         "id": {
           "optional": false,
           "shape": {

@@ -60,6 +60,7 @@ export function OptionsTab() {
   const loadFromSlot = useGame((s) => s.loadFromSlot);
   const setScreen = useGame((s) => s.setScreen);
   const autoLowerRoofs = useGame((s) => s.autoLowerRoofs);
+  const hidePortraits = useGame(s => s.hidePortraits);
   const roadNames = useGame((s) => s.roadNames);
   const mouseReversal = useGame((s) => s.mouseReversal);
   const textureQuality = useGame((s) => s.textureQuality);
@@ -178,6 +179,10 @@ export function OptionsTab() {
         <div className="muted tiny" style={{ marginTop: 6 }}>
           B removes or restores buildings so people and pavement are easier to see.
         </div>
+        <button className="btn sm" aria-pressed={hidePortraits} onClick={() => {
+          useGame.setState({hidePortraits: !hidePortraits});
+          try { localStorage.setItem('og.hidePortraits', hidePortraits ? '0' : '1'); } catch { /* session only */ }
+        }}>{hidePortraits ? 'Show portraits' : 'Hide portraits'}</button>
         <button aria-pressed={roadNames} className={`btn sm${roadNames ? ' on' : ''}`} style={{ marginTop: 8 }} onClick={() => setRoadNames(!roadNames)}>
           {roadNames ? 'Street names painted on the road' : 'Street names in the header only'}
         </button>
@@ -202,6 +207,7 @@ export function OptionsTab() {
       </Panel>
 
       <Panel title="Sound">
+        <button className="btn sm" disabled={!gameMusic} onClick={() => audio.nextTrack()}>Next music track</button>
         <div className="field">
           <label htmlFor="organizer-OptionsTab-field-1">
             Music<span className="value">{Math.round(music * 100)}%</span>

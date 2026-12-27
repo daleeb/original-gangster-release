@@ -4,6 +4,7 @@ export { huntStops, whereaboutsUnknown };
 import { LEFT_GANG, NO_ORIGINAL_CHANNEL, opinionSet } from './attitudes';
 import { originalStartingWage } from './originalWages';
 import { cityBlockAt } from './cityLayout';
+import { firearmCount, fitsRoster } from './groupTime';
 import { orderStaffing } from './orderStaffing';
 import { observeTargetRace } from './targetRace';
 import {
@@ -15,7 +16,7 @@ import {
   WEAPONS,
 } from './constants';
 import { BUILDING_BY_ID } from './data/buildings';
-import { hoodPayDemand, newId } from './citygen';
+import { distinguishPortrait, hoodPayDemand, newId } from './citygen';
 import { payCash, receiveAssetCash } from './finances';
 import { rememberAccountantTax } from './systems/taxes';
 import { businessFrontReady, resetBusinessInvestigation } from './businessState';
@@ -152,9 +153,16 @@ function validPoint(w: WorldState, pos: Vec2 | null | undefined): pos is Vec2 {
   return w.blocks.some((block) => block.gx === gx && block.gy === gy);
 }
 
+export function canAssault(w: WorldState, gangId: ID, target: Person): boolean {
+  return target.gangId !== gangId &&
+    (target.buildingId == null || w.buildings[target.buildingId]?.ownerGangId !== gangId);
+}
+
 export function validBuildingTarget(w: WorldState, gangId: ID, type: OrderType, b: Building, opts: OrderOptions): boolean {
   if (b.state === 'destroyed') return false;
   switch (type) {
+    case 'raid': case 'torch': case 'bomb': case 'smashUp':
+      return b.cls !== 'empty' && b.ownerGangId !== gangId;
     case 'buyPremises':
       return b.ownerGangId == null && purchasablePremisesType(b) && !centreLotNeedsFront(w, gangId, b);
     case 'setUpBusiness': {
@@ -219,6 +227,63 @@ export function previewOrder(w: WorldState, gangId: ID, input: IssueOrderInput):
   return order;
 }
 
+// An original-city area pays for every visit before travel. Avoid rebuilding
+// thousands of impossible tours when a large selection must be trimmed.
+function areaPrefixLimit(w: WorldState, order: Order, sites: ID[]): number {
+  const max = sites.length - 1;
+  if (!w.cityLayout?.original || !nearestOffice(w, order.gangId, w.blocks[0].center)) return max;
+  const timer = ORDERS[order.type].minutesPerTarget * 5;
+  if (order.type === 'collectProtection') {
+    const blocks = new Set<ID>();
+    for (let i = 0; i < max; i++) {
+      blocks.add(w.buildings[sites[i]].blockId);
+      if (blocks.size * (timer + 400) > MINUTES_PER_WEEK * 5) return i;
+    }
+  }
+  const overhead = order.type === 'explore' ? 200 : order.type === 'extort' ? 260 :
+    order.type === 'recruit' || order.type === 'intimidate' ? 240 : 0;
+  return overhead ? Math.min(max, Math.floor(MINUTES_PER_WEEK * 5 / (timer + overhead))) : max;
+}
+
+function orderPrice(w: WorldState, o: Order): number {
+  const site = w.buildings[o.targetBuildingIds[0]];
+  switch (o.type) {
+    case 'buyPremises': return site ? buildingValue(w, site) : 0;
+    case 'setUpBusiness': return BUILDING_BY_ID[o.opts.businessTypeId!]?.cost ?? 0;
+    case 'donate': return o.opts.amount ?? 0;
+    case 'bribe': return o.opts.amount ?? Math.round(300 + (w.people[o.targetPersonId!]?.skills.intelligence ?? 0) * 260);
+    default: return 0;
+  }
+}
+
+// Reservations are derived from live orders so edits and cancellations release them immediately.
+export function bookingProblem(w: WorldState, order: Order, replacing?: ID): string | null {
+  const gang = w.gangs[order.gangId], team = w.teams[order.teamId];
+  if (!gang.isPlayer) return null;
+  if (w.cityLayout?.original && (order.type === 'kill' || order.type === 'ambush') && firearmCount(team) < order.opts.manpower)
+    return 'Give this crew one firearm per person on the job or reduce manpower.';
+  const price = orderPrice(w, order);
+  if (!price && order.type !== 'bomb') return null;
+  let reserved = 0, shared = 0;
+  for (const id of gang.teamIds) {
+    const crew = w.teams[id];
+    if (!crew) continue;
+    let bombs = Number(order.type === 'bomb' && crew === team);
+    for (const oid of crew.orderIds) {
+      const o = w.orders[oid];
+      if (oid === replacing || o?.state !== 'queued') continue;
+      if (o.type === 'bomb') bombs++;
+      reserved += orderPrice(w, o);
+    }
+    shared += Math.max(0, bombs - (crew.weapons.explosives ?? 0));
+  }
+  if (order.type === 'bomb' && shared > (gang.weapons.explosives ?? 0))
+    return 'No explosives left for this order. Buy more or cancel another bombing.';
+  if (price && reserved + price > gang.cash)
+    return 'You cannot afford it. This job costs $' + Math.round(price).toLocaleString('en-US') + (reserved ? ' with $' + Math.round(reserved).toLocaleString('en-US') + ' already promised.' : '');
+  return null;
+}
+
 export function issueOrder(w: WorldState, gangId: ID, input: IssueOrderInput): ApiResult {
   const gang = w.gangs[gangId];
   const team = w.teams[input.teamId];
@@ -264,6 +329,7 @@ export function issueOrder(w: WorldState, gangId: ID, input: IssueOrderInput): A
   if (def.target === 'person') {
     const target = input.personId != null ? w.people[input.personId] : null;
     if (!target || ['dead', 'jailed', 'kidnapped'].includes(target.status)) return fail('Choose an available target.');
+    if (input.type === 'assault' && !canAssault(w, gangId, target)) return fail('You cannot assault your own people or premises.');
     if (input.type === 'kidnap' && (target.gangId == null || target.gangId === gangId)) return fail('Only rival gang members can be taken.');
   }
   if (def.target === 'point' && !validPoint(w, input.pos)) return fail('Choose a place inside the city.');
@@ -289,31 +355,26 @@ export function issueOrder(w: WorldState, gangId: ID, input: IssueOrderInput): A
   }
 
   const order = previewOrder(w, gangId, { ...input, buildingIds, blockIds, opts })!;
-  // Refuse a purchase the gang cannot pay for now, rather than send the crew
-  // out for a week to fail at the door. The order still checks again on arrival.
-  const price = input.type === 'buyPremises' ? buildingValue(w, w.buildings[targetBuildingIds[0]])
-    : input.type === 'setUpBusiness' ? BUILDING_BY_ID[opts.businessTypeId!]?.cost ?? 0
-    : input.type === 'donate' ? order.opts.amount ?? 0
-    : 0;
-  if (price > gang.cash) return fail(`You cannot afford it: it costs $${Math.round(price).toLocaleString('en-US')}.`);
+  const problem = bookingProblem(w, order, input.replacingOrderId);
+  if (problem) return fail(problem);
 
   // One named man can only be in one place: his own jobs, end to end, must fit his week.
   if (opts.preferredHoodId != null && !def.wholeWeek) {
     const his = team.orderIds.map((id) => w.orders[id]).filter((o) => o && o.id !== input.replacingOrderId && o.state === 'queued' &&
       !ORDERS[o.type].wholeWeek && o.opts.preferredHoodId === opts.preferredHoodId)
       .reduce((sum, o) => sum + o.estimatedMinutes, 0);
-    if (his + order.estimatedMinutes > MINUTES_PER_WEEK * 1.02)
+    if (his + order.estimatedMinutes > MINUTES_PER_WEEK * (w.cityLayout?.original ? 1 : 1.02))
       return fail(`${w.people[opts.preferredHoodId]?.name ?? 'That person'} has not got the time for another job this week. Send somebody else, or let the lieutenant choose.`);
   }
 
   const charge = weekCharge(w, team, order);
-  if (!fitsWeek(w, team, order, team.timeUsed)) {
+  if (!fitsWeek(w, team, order, team.timeUsed) || !fitsRoster(w, team, order, input.replacingOrderId)) {
     // Undermanned for the whole area, the lieutenant offers what he can manage.
     if (def.target === 'area' && targetBuildingIds.length > 1) {
-      for (let k = targetBuildingIds.length - 1; k >= 1; k--) {
-        const part = { ...order, targetBuildingIds: targetBuildingIds.slice(0, k), targetBlockIds: [] };
+      for (let k = areaPrefixLimit(w, order, order.targetBuildingIds); k >= 1; k--) {
+        const part = { ...order, targetBuildingIds: order.targetBuildingIds.slice(0, k), targetBlockIds: [] };
         part.estimatedMinutes = estimateMinutes(w, team, part);
-        if (fitsWeek(w, team, part, team.timeUsed)) {
+        if (fitsWeek(w, team, part, team.timeUsed) && fitsRoster(w, team, part, input.replacingOrderId)) {
           return {
             ok: false,
             error: `${lt.name} has not got the time for all ${targetBuildingIds.length} sites — he could manage ${k} of them.`,
@@ -360,15 +421,15 @@ export function fitAreaToWeek(w: WorldState, gangId: ID, input: IssueOrderInput,
   const order = previewOrder(w, gangId, input);
   if (!order || order.targetBuildingIds.length < 2) return null;
   const committed = Math.max(0, team.timeUsed - editingMinutes);
-  if (fitsWeek(w, team, order, committed)) return null;
+  if (fitsWeek(w, team, order, committed) && fitsRoster(w, team, order, input.replacingOrderId)) return null;
   const office = nearestOffice(w, gangId, w.blocks[0].center);
   const from = office ? w.lots[office.lotId].center : null;
   const sites = [...order.targetBuildingIds].sort((a, b) => from
     ? dist(from, w.lots[w.buildings[a].lotId].center) - dist(from, w.lots[w.buildings[b].lotId].center) : 0);
-  for (let k = sites.length - 1; k >= 1; k--) {
+  for (let k = areaPrefixLimit(w, order, sites); k >= 1; k--) {
     const part = { ...order, targetBuildingIds: sites.slice(0, k), targetBlockIds: [] };
     part.estimatedMinutes = estimateMinutes(w, team, part);
-    if (fitsWeek(w, team, part, committed)) return { buildingIds: part.targetBuildingIds, dropped: sites.length - k, total: sites.length };
+    if (fitsWeek(w, team, part, committed) && fitsRoster(w, team, part, input.replacingOrderId)) return { buildingIds: part.targetBuildingIds, dropped: sites.length - k, total: sites.length };
   }
   return { buildingIds: [], dropped: sites.length, total: sites.length };
 }
@@ -430,6 +491,7 @@ export function nearTerritory(w: WorldState, gangId: ID, blockId: ID, reach: num
 /** Nobody of yours has placed this person: not one of your own, not identified, and with no known workplace. */
 /** Sack the manager of one of your sites; the place runs itself until you send somebody. */
 export function sackManager(w: WorldState, gangId: ID, buildingId: ID): ApiResult {
+  if (w.phase !== 'planning') return fail('Change managers during planning.');
   const b = w.buildings[buildingId];
   if (!b || b.ownerGangId !== gangId || b.managerId == null) return fail('Nobody of yours runs that place.');
   const mgr = w.people[b.managerId];
@@ -443,6 +505,7 @@ export function sackManager(w: WorldState, gangId: ID, buildingId: ID): ApiResul
 
 /** Recall the manager to base. He rejoins the pool, and the week's takings go with him. */
 export function recallManager(w: WorldState, gangId: ID, buildingId: ID): ApiResult {
+  if (w.phase !== 'planning') return fail('Change managers during planning.');
   const gang = w.gangs[gangId];
   const b = w.buildings[buildingId];
   if (!gang || !b || b.ownerGangId !== gangId || b.managerId == null) return fail('Nobody of yours runs that place.');
@@ -453,8 +516,8 @@ export function recallManager(w: WorldState, gangId: ID, buildingId: ID): ApiRes
     mgr.buildingId = null;
     mgr.teamId = null;
     if (!gang.poolIds.includes(mgr.id)) gang.poolIds.push(mgr.id);
-    const office = nearestOffice(w, gangId, mgr.pos);
-    if (office) setDestination(w, mgr, w.lots[office.lotId].center);
+    mgr.pos = buildingDoor(w, b);
+    sendHome(w, mgr);
   }
   return ok(`${mgr?.name ?? 'The manager'} is on his way back to base. This week's takings go with him.`);
 }
@@ -1225,57 +1288,53 @@ export function buySnitchInfo(
 ): ApiResult {
   const gang = w.gangs[gangId];
   const snitch = w.people[snitchId];
-  if (!gang || !snitch) return fail('No such snitch.');
+  if (!gang || !snitch || snitch.role !== 'snitch' || snitch.status !== 'active' || !w.snitchIds.includes(snitch.id)) return fail('No such snitch.');
   if (gang.snitchUsedWeek === w.week) return fail('You have already bought from a snitch this week.');
 
-  const candidates: Person[] = [];
-  for (const p of peopleList(w)) {
-    if (p.status === 'dead') continue;
-    if (gang.knownPeople.includes(p.id)) continue;
-    if (p.gangId === gangId) continue;
-    const wantsUnaffiliated = targetGangIds.includes(0);
-    if (p.gangId == null && wantsUnaffiliated && (p.role === 'hood' || p.role === 'lieutenant')) {
-      candidates.push(p);
-    } else if (p.gangId != null && targetGangIds.includes(p.gangId)) {
-      candidates.push(p);
-    }
-  }
+  const candidates = snitchCandidates(w, gang, targetGangIds);
   if (!candidates.length) return fail('He has nothing you do not already know.');
 
-  const price = snitchFee(targetGangIds.length, candidates.length);
+  const price = quoteSnitch(candidates);
   if (gang.cash < price) return fail(`He wants ${price.toLocaleString('en-US')} for that.`);
   payCash(w, gang, 'purchases', price);
   gang.snitchUsedWeek = w.week;
 
   rng.shuffle(candidates);
-  const n = Math.min(candidates.length, rng.int(2, SNITCH_MOST_NAMES));
-  for (let i = 0; i < n; i++) gang.knownPeople.push(candidates[i].id);
+  // Guarantee at least one name from every group on the bill.
+  const first = new Map<ID, Person>();
+  for (const p of candidates) if (!first.has(p.gangId ?? 0)) first.set(p.gangId ?? 0, p);
+  const names = new Set(first.values());
+  const n = Math.min(candidates.length, Math.max(names.size, rng.int(2, 6)));
+  for (const p of candidates) {
+    if (names.size === n) break;
+    names.add(p);
+  }
+  for (const p of names) {
+    gang.knownPeople.push(p.id);
+    if (p.gangId == null && p.role === 'hood' && !gang.recruitIds.includes(p.id)) {
+      distinguishPortrait(w, gang, p);
+      gang.recruitIds.push(p.id);
+    }
+  }
   return ok(`${snitch.name} named ${n} people for ${price.toLocaleString('en-US')}.`);
 }
 
-/** The most names a snitch gives up at one sitting. */
-const SNITCH_MOST_NAMES = 6;
-
-/**
- * A snitch's price: $400 for each group asked about and $30 a name he could
- * sell. He never names more than SNITCH_MOST_NAMES, so no more are paid for:
- * charging for every stranger in town made the unattached hoods cost thousands
- * for the same handful of names.
- */
-function snitchFee(groups: number, unknown: number): number {
-  return 400 * groups + Math.min(unknown, SNITCH_MOST_NAMES) * 30;
+// A name bought over drinks must never locate the rival boss or his office.
+function snitchCandidates(w: WorldState, gang: Gang, targets: ID[]): Person[] {
+  const known = new Set(gang.knownPeople);
+  return peopleList(w).filter(p => p.status === 'active' && !known.has(p.id) && p.gangId !== gang.id &&
+    targets.includes(p.gangId ?? 0) && (p.role === 'hood' || p.role === 'lieutenant') &&
+    (p.buildingId == null || !w.buildings[p.buildingId]?.isHQ));
 }
 
 export function snitchPrice(w: WorldState, gangId: ID, targetGangIds: ID[]): number {
   const gang = w.gangs[gangId];
-  if (!gang) return 0;
-  let count = 0;
-  for (const p of peopleList(w)) {
-    if (p.status === 'dead' || gang.knownPeople.includes(p.id) || p.gangId === gangId) continue;
-    if (p.gangId == null && targetGangIds.includes(0) && (p.role === 'hood' || p.role === 'lieutenant')) count++;
-    else if (p.gangId != null && targetGangIds.includes(p.gangId)) count++;
-  }
-  return snitchFee(targetGangIds.length, count);
+  return gang ? quoteSnitch(snitchCandidates(w, gang, targetGangIds)) : 0;
+}
+
+function quoteSnitch(candidates: Person[]): number {
+  // Only bill groups that have a lead. Keep the six-name cap from issue 17.
+  return new Set(candidates.map(p => p.gangId)).size * 400 + Math.min(candidates.length, 6) * 30;
 }
 
 // ---------------------------------------------------------------- street orders
@@ -1298,6 +1357,7 @@ export function issueStreetOrder(
     if (!validPoint(w, pos)) return fail('Choose a place inside the city.');
   } else {
     const target = targetPersonId != null ? w.people[targetPersonId] : null;
+    if (type === 'assault' && target && !canAssault(w, gangId, target)) return fail('You cannot assault your own people or premises.');
     if (!target || ['dead', 'jailed', 'kidnapped'].includes(target.status) || personIds.includes(target.id)) return fail('Choose an available target.');
   }
   const actors = [...new Set(personIds)].map((id) => w.people[id]);

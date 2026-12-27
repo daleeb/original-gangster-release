@@ -34,7 +34,7 @@ export function DiplomacyTab() {
   const w = sim.world;
   const gang = sim.playerGang;
   const rivals = Object.values(w.gangs).filter((g) => g.id !== gang.id);
-  const snitches = w.snitchIds.map((id) => w.people[id]).filter(Boolean);
+  const snitches = w.snitchIds.map((id) => w.people[id]).filter(p => p?.status === 'active');
   const usedThisWeek = gang.snitchUsedWeek === w.week;
   const price = snitchTargets.length ? snitchPrice(w, gang.id, snitchTargets) : 0;
 
@@ -161,11 +161,8 @@ export function DiplomacyTab() {
 
       <Panel title="Snitches">
         <Hint>
-          A snitch sells you the names of people you have not identified: a rival gang's members, or the
-          unattached hoods about town (worth knowing before you recruit). Named people appear on the Clipboard
-          and can be made the target of an order. Choose whose names you want, then the snitch to buy them from:
-          the price is for the names asked for, whichever snitch you use. One purchase a week; they sell names,
-          never places, and never anybody you already know.
+          One tip a week. Pick a gang for new names or Unaffiliated for recruits.
+          Bosses stay off the list. Prices hold until next week.
         </Hint>
         <div className="row wrap" style={{ gap: 4, marginBottom: 8 }}>
           {rivals.map((r) => (
@@ -202,17 +199,18 @@ export function DiplomacyTab() {
         {snitchTargets.length > 0 ? (
           <div className="row between tiny" style={{ marginBottom: 6 }}>
             <span className="muted">Asking price{price > gang.cash ? ' — more than you have' : ''}</span>
-            <b className="mono">{money(price)}</b>
+            <b className="mono">{price ? money(price) : 'No new names'}</b>
           </div>
         ) : (
           <div className="muted tiny" style={{ marginBottom: 6 }}>Choose at least one gang above, or Unaffiliated, to get a price.</div>
         )}
+        {!snitches.length && <Empty>No contacts available.</Empty>}
         {snitches.map((s) => (
           <div key={s.id} className="row between" style={{ padding: '3px 0' }}>
             <span className="tiny">{s.name}</span>
             <button
               className="btn sm"
-              disabled={usedThisWeek || snitchTargets.length === 0}
+              disabled={usedThisWeek || !price || gang.cash < price}
               onClick={() =>
                 notify(act((sm) => buySnitchInfo(sm.world, sm.rng, gang.id, s.id, snitchTargets))!)
               }

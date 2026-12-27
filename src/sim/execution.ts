@@ -5,6 +5,7 @@ import { onMayorDeath, refreshNominees } from './systems/politics';
 import { originalHuntArrived, originalHuntFinds, startOriginalHunt } from './systems/originalHunt';
 import {startBuildingEmergency} from './systems/buildingEmergency';
 import { validAmbushTarget } from './ambush';
+import { blockTour } from './groupTime';
 import { crewPeople, orderStaffing, readyForPlanning } from './orderStaffing';
 import { crewOrderSkill } from './orderSkills';
 import { claimedTerritoryBlocks, distanceToTerritory } from './territory';
@@ -30,7 +31,7 @@ import type {
   MessageCategory,
   OrderOptions,
 } from './types';
-import { hoodPayDemand, newId } from './citygen';
+import { distinguishPortrait, hoodPayDemand, newId } from './citygen';
 import { payCash, receiveOrderCash } from './finances';
 import { resetBusinessInvestigation } from './businessState';
 import { isExportTerminal, nearestExportTerminal, recoverExportGoods } from './exportGoods';
@@ -90,7 +91,7 @@ function squealIfAbove200(w: WorldState, gang: Gang, owner: Person, building: Bu
   const influence = claimedTerritoryBlocks(w, gang.id).has(w.blocks[building.blockId]?.layout?.mergedInto ?? building.blockId);
   if (ownerSquealLevel(owner, gang.id, influence) <= 200) return;
   gang.evidence = Math.min(100, gang.evidence + 5);
-  report(w, gang.id, 'police', `${owner.name} squealed to the police about your hoods.`, pos, leadId);
+  report(w, gang.id, 'police', `${owner.name} squealed to the police about your hoods. Use Intimidate at the shop, even if the owner still pays.`, pos, leadId);
 }
 
 export function orderActors(w: WorldState, order: Order): Person[] {
@@ -242,6 +243,10 @@ export function expandTargets(
       out.push(b.id);
     }
   }
+  if (w.cityLayout?.original && out.length > 1 && ['collectProtection', 'explore', 'recruit', 'extort', 'intimidate'].includes(type)) {
+    const office = nearestOffice(w, gangId, w.blocks[0].center);
+    if (office) return blockTour(w, out, w.blocks[office.blockId], false).sites;
+  }
   return out;
 }
 
@@ -265,7 +270,7 @@ export function isValidAreaTarget(
     case 'adjustProtection':
       return b.protection?.gangId === gangId;
     case 'intimidate':
-      if (b.protection?.gangId === gangId) return b.protection.refusing;
+      if (b.protection?.gangId === gangId) return b.protection.refusing || b.ownerPersonId != null;
       return !!b.extortRefusedBy?.includes(gangId) && isValidAreaTarget(_w, gangId, 'extort', b);
     case 'explore':
       return b.cls !== 'empty';
@@ -378,6 +383,20 @@ export function estimateMinutes(w: WorldState, team: Team, order: Order): number
 
   // Travel: rough march from the office through the targets.
   const office = nearestOffice(w, order.gangId, w.blocks[0].center);
+  if (w.cityLayout?.original) {
+    if (order.type === 'adjustProtection') return 0;
+    if (office && ['collectProtection', 'explore', 'extort', 'recruit', 'intimidate'].includes(order.type)) {
+      // Reference group_time uses 12,000 units per week, five per simulation minute.
+      const plan = transportPlan(w, team, candidates, order.type);
+      const tour = blockTour(w, order.targetBuildingIds, w.blocks[office.blockId], !!plan.cars.length && !plan.walkers.length);
+      const timer = def.minutesPerTarget * 5;
+      const visits = order.type === 'collectProtection'
+        ? tour.blocks * (timer + 400)
+        : tour.blocks * 200 + tour.sites.length * (timer +
+            (order.type === 'explore' ? 200 : order.type === 'extort' ? 260 : 240));
+      return (tour.travel + visits) / 5;
+    }
+  }
   let travel = 0;
   let cur: Vec2 | null = office ? w.lots[office.lotId].center : null;
   const list = def.target === 'area' ? order.targetBuildingIds : order.targetBuildingIds.slice(0, 1);
@@ -519,7 +538,11 @@ function assignOrder(w: WorldState, team: Team, order: Order, atWeekStart = fals
 /** Called when the working week begins: hand every queued order its hoods. */
 export function beginWeekOrders(w: WorldState): void {
   resetWeekTransport(w);
-  for(const p of Object.values(w.people))if(p.gangId!=null&&['hood','lieutenant'].includes(p.role)&&p.buildingId==null&&!p.vehicleKey){clearDestination(p);p.streetOrder=null;p.inVehicle=false;}
+  for(const p of Object.values(w.people))if (p.gangId != null && ['hood','lieutenant'].includes(p.role) && p.buildingId == null && !p.vehicleKey) {
+    // Recalled managers already have a route home. Only rostered hoods get fresh orders.
+    if (!w.gangs[p.gangId]?.poolIds.includes(p.id)) clearDestination(p);
+    p.streetOrder = null; p.inVehicle = false;
+  }
   for (const team of Object.values(w.teams)) {
     for (const oid of team.orderIds) {
       const order = w.orders[oid];
@@ -725,6 +748,12 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
           continue;
         }
         if (arrived === actors.length) {
+          // Reserve the seats while doing business at the door. Keep the driver
+          // aboard for loads, standing routes and armed drive-by attacks.
+          if (!def.wholeWeek && !order.raidDelivery && !order.exportDelivery &&
+              !['raid', 'export', 'kill', 'kidnap', 'torch', 'bomb'].includes(order.type)) {
+            for (const actor of actors) stepOut(w, actor, tp);
+          }
           // Close enough counts as there: he stops where he is rather than
           // keep a route nothing walks him along while they work.
           // (Standing orders walk their own rounds, to the exact spot.)
@@ -783,7 +812,11 @@ export function tickOrders(w: WorldState, rng: Rng, minutes: number, loadout: Lo
           if (more && order.state === 'executing') {
             order.state = 'travelling';
             const tp = targetPos(w, order);
-            for (const a of actors) if (tp) setDestination(w, a, tp);
+            for (const a of actors) if (tp) {
+              const car = a.vehicleKey && w.vehicleFleet?.[a.vehicleKey];
+              if (car && car.boarding) car.destination = { ...tp };
+              else setDestination(w, a, tp);
+            }
           } else if (order.state === 'executing') {
             // Nothing came of it (every attempt refused, botched or escaped): failed.
             finishOrder(w, order, order.completedTargets > 0 ? null : order.lastMiss ?? 'Nothing came of it.');
@@ -1063,6 +1096,11 @@ function resolveTarget(
   if (order.type === 'kill' && victim?.status === 'dead') { order.results.push(`${victim.name} is already dead.`); return; }
   if (def.target === 'person' && (!victim || !onTheStreet(victim))) return finishOrder(w, order, 'The target could not be found.');
   const here = building ? w.lots[building.lotId].center : lead.pos;
+  if (building?.ownerGangId === gang.id && ['raid', 'torch', 'bomb', 'smashUp'].includes(order.type))
+    return finishOrder(w, order, 'The gang now owns the target.');
+  if (order.type === 'assault' && victim && (victim.gangId === gang.id ||
+      (victim.buildingId != null && w.buildings[victim.buildingId]?.ownerGangId === gang.id)))
+    return finishOrder(w, order, 'The target is under your own protection.');
   if (victim) keepContactDistance(actors, victim);
 
   const say = (s: string) => order.results.push(s);
@@ -1222,6 +1260,7 @@ function resolveTarget(
       const hostile = !!w.cityLayout?.original && !!payer && payer.status !== 'dead' && effectiveHostility(payer, gang.id) >= 180;
       if (hostile) shiftAttitude(payer!, gang.id, 16, 0);
       if (building.protection.refusing || hostile) {
+        building.protection.refusing = true;
         // 0x4CD730 marks the cell refused (flag 8), which stops this week's
         // fear fade in weeklyProtectionFear.
         building.protection.refusedWeek = w.week;
@@ -1402,7 +1441,7 @@ function resolveTarget(
       let added = 0;
       for (let i = 0; i < take; i++) {
         const c = candidates[i];
-        if (!gang.recruitIds.includes(c.id)) { gang.recruitIds.push(c.id); added++; }
+        if (!gang.recruitIds.includes(c.id)) { distinguishPortrait(w, gang, c); gang.recruitIds.push(c.id); added++; }
       }
       say(added ? `${added} ${kind === 'hood' ? 'hood(s)' : kind + '(s)'} willing to work for you.` : 'Nobody new was willing to work for you.');
       break;

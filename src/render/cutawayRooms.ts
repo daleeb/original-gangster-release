@@ -14,27 +14,27 @@ import { interiorLinearRgb } from './interiorMaterials';
  */
 
 export type FurnitureKind = 'bed' | 'wardrobe' | 'table' | 'counter' | 'shelf' | 'desk'
-  | 'pew' | 'roundTable' | 'poolTable' | 'stairs';
+  | 'settee' | 'pew' | 'roundTable' | 'poolTable' | 'stairs';
 export type Kit = 'home' | 'shop' | 'eatery' | 'poolHall' | 'office' | 'church' | 'library' | 'ward' | 'bare';
 
 export const FURNITURE_KINDS: FurnitureKind[] = ['bed', 'wardrobe', 'table', 'counter', 'shelf', 'desk',
-  'pew', 'roundTable', 'poolTable', 'stairs'];
+  'settee', 'pew', 'roundTable', 'poolTable', 'stairs'];
 
 /** Footprint (width along the wall, depth out from it) of each piece. */
 export const FOOTPRINT: Record<FurnitureKind, [number, number]> = {
   bed: [1.4, 2.0], wardrobe: [1.1, .55], table: [1.9, 1.7], counter: [2.6, .65], shelf: [2.0, .45],
-  desk: [1.5, 1.3], pew: [2.4, .7], roundTable: [1.7, 1.7], poolTable: [1.6, 2.8], stairs: [1.0, 2.6],
+  settee: [1.94, .83], desk: [1.5, 1.3], pew: [2.4, .7], roundTable: [1.7, 1.7], poolTable: [1.6, 2.8], stairs: [1.0, 2.6],
 };
 
 /** Pieces that stand free in the room rather than against a wall. */
 const FREE: ReadonlySet<FurnitureKind> = new Set(['table', 'roundTable', 'poolTable', 'pew']);
 
 const KITS: Record<Kit, FurnitureKind[]> = {
-  home: ['bed', 'wardrobe', 'table', 'bed', 'wardrobe'],
+  home: ['settee', 'table', 'shelf', 'bed', 'wardrobe', 'desk'],
   shop: ['counter', 'shelf', 'shelf', 'shelf'],
   eatery: ['counter', 'roundTable', 'roundTable', 'shelf', 'roundTable'],
   poolHall: ['poolTable', 'poolTable', 'shelf'],
-  office: ['desk', 'shelf', 'desk', 'shelf', 'desk'],
+  office: ['desk', 'shelf', 'settee', 'desk', 'shelf', 'desk'],
   church: ['pew', 'pew', 'pew', 'pew', 'pew', 'pew'],
   library: ['shelf', 'shelf', 'desk', 'shelf', 'shelf'],
   ward: ['bed', 'bed', 'bed', 'bed', 'desk'],
@@ -65,6 +65,7 @@ export interface RoomLayout {
   /** Plaster on the inner faces and the partitions themselves (y = floor). */
   linings: Segment[];
   furniture: Placement[];
+  finishes: { x: number; z: number; w: number; d: number; tile: boolean; color: number }[];
 }
 
 export const WALL = .34;
@@ -116,11 +117,12 @@ function withGap(ax: number, az: number, bx: number, bz: number, gap: number | n
  * `w`/`d` are the mass's outer size; `wallHeight` is the cut height above the floor.
  */
 export function cutawayRoomLayout(buildingId: number, w: number, d: number, wallHeight: number,
-  kit: Kit, opts: { stairs: boolean; partitions: boolean; frontDoor: boolean }): RoomLayout {
+  kit: Kit, opts: { stairs: boolean; partitions: boolean; frontDoor: boolean; officeRug?: boolean }): RoomLayout {
   const rand = rng(buildingId * 7919 + Math.round(w * 13) + Math.round(d * 131));
+  const finishes: RoomLayout['finishes'] = [];
   const caps: Segment[] = [], linings: Segment[] = [], furniture: Placement[] = [];
   const hx = w / 2, hz = d / 2, inner: Rect = { x0: -hx + WALL, z0: -hz + WALL, x1: hx - WALL, z1: hz - WALL };
-  if (inner.x1 - inner.x0 < 1.5 || inner.z1 - inner.z0 < 1.5) return { caps, linings, furniture };
+  if (inner.x1 - inner.x0 < 1.5 || inner.z1 - inner.z0 < 1.5) return { caps, linings, furniture, finishes };
 
   // Outer walls: a broken cap over the full thickness, plaster on the inside.
   const c = WALL / 2;
@@ -195,8 +197,26 @@ export function cutawayRoomLayout(buildingId: number, w: number, d: number, wall
   const byArea = [...rooms].sort((a, b) => area(a) - area(b));
   if (opts.stairs) place('stairs', byArea[0], rand() < .5 ? 1 : 2, rand() < .5 ? 0 : 1) || place('stairs', byArea[0], 0, 0);
 
-  // Furniture: the kit's pieces dealt round the rooms, largest room first.
+  // The floor belongs to the room, so borders stop short of partition walls.
+  // Separate random draws keep finishes independent of furniture placement.
   const order = [...rooms].sort((a, b) => area(b) - area(a));
+  const finish = rng(buildingId * 32771);
+  const tile = kit === 'eatery' || kit === 'ward' || (kit === 'shop' && finish() < .45);
+  const shades = tile ? [0x536a62, 0x645445, 0x424b51] : [0x8d4235, 0x386266, 0x596444, 0x713942, 0x445267];
+  // Only the main room can have a rug. Secondary masses keep bare boards.
+  const rug = opts.officeRug || (kit === 'home' && opts.frontDoor && finish() < .15);
+  if (tile || rug) for (const [index, room] of order.entries()) {
+    const width = room.x1 - room.x0, depth = room.z1 - room.z0;
+    if (!tile && index > 0) break;
+    if (Math.min(width, depth) < 2.2) continue;
+    const scale = tile ? 1 : .5 + finish() * .12;
+    const w = tile ? width - .08 : Math.min(4, width * scale);
+    const d = tile ? depth - .08 : Math.min(7, depth * scale);
+    finishes.push({ x: (room.x0 + room.x1) / 2, z: (room.z0 + room.z1) / 2, w, d, tile,
+      color: shades[Math.floor(finish() * shades.length)] });
+  }
+
+  // Furniture: the kit's pieces dealt round the rooms, largest room first.
   const pieces = KITS[kit];
   if (kit === 'church') {
     // Pews in rows facing the front, down the largest room.
@@ -208,18 +228,18 @@ export function cutawayRoomLayout(buildingId: number, w: number, d: number, wall
       if ((room.x1 - room.x0) > 5.2 && fits(box)) { taken.push(box); furniture.push({ kind: 'pew', x, z, yaw: 0 }); }
     }
   } else {
-    // A room gets one or two pieces, dealt from the kit in turn: furnished,
-    // not crowded.
+    // Larger rooms get a seating or storage group as well as their main piece.
     if (pieces.length) order.forEach((room, r) => {
-      const count = Math.min(2, 1 + Math.floor(area(room) / 20));
+      const count = Math.min(4, 1 + Math.floor(area(room) / 11));
       for (let i = 0; i < count; i++) {
-        const kind = pieces[(r * 2 + i) % pieces.length];
+        const start = kit === 'home' && order.length === 1 ? 3 : r * 3;
+        const kind = pieces[(start + i) % pieces.length];
         const tries = FREE.has(kind) ? [3] : [0, 1 + Math.floor(rand() * 2), 2, 1];
         for (const side of tries) if (place(kind, room, side, rand())) break;
       }
     });
   }
-  return { caps, linings, furniture };
+  return { caps, linings, furniture, finishes };
 }
 
 /** Furniture geometries: origin on the floor at the footprint centre, back to -z. */
@@ -230,6 +250,19 @@ export function furnitureGeometry(kind: FurnitureKind): THREE.BufferGeometry {
   const brass = interiorLinearRgb(0xb59a62), paper = interiorLinearRgb(0xc9bd9c);
   const [fw, fd] = FOOTPRINT[kind];
   switch (kind) {
+    case 'settee': {
+      const leather = interiorLinearRgb(0x33534c), piping = interiorLinearRgb(0x597369);
+      m.box(0, .08, 0, 1.86, .22, .76, dark);
+      m.box(0, .28, -.29, 1.86, .62, .22, leather);
+      m.box(0, .9, -.29, 1.86, .04, .22, piping);
+      for (const sign of [-1, 1]) {
+        m.box(sign * .39, .29, .1, .76, .2, .57, leather);
+        m.box(sign * .86, .22, .04, .17, .43, .72, leather);
+        m.box(sign * .86, .65, .04, .18, .04, .72, piping);
+        m.box(sign * .86, .52, .405, .06, .06, .02, brass);
+      }
+      break;
+    }
     case 'bed':
       m.box(0, 0, 0, fw, .32, fd, dark);
       // Aged linen and a dark wool cover: no brighter than the floor boards.
@@ -237,6 +270,9 @@ export function furnitureGeometry(kind: FurnitureKind): THREE.BufferGeometry {
       m.box(0, .48, -fd / 2 + .32, fw - .3, .1, .38, interiorLinearRgb(0xb3aa94));
       m.box(0, .32, .45, fw - .08, .2, fd / 2 - .3, interiorLinearRgb(0x4e3a33));
       m.box(0, 0, -fd / 2 + .04, fw, .95, .08, wood);
+      m.box(0, .52, .43, fw - .08, .04, .65, cloth);
+      m.box(0, .56, .23, fw - .08, .015, .035, brass);
+      for (const sign of [-1, 1]) m.box(sign * .64, 0, -.94, .1, 1.02, .1, dark);
       break;
     case 'wardrobe':
       m.box(0, 0, 0, fw, 1.75, fd, wood);
@@ -247,6 +283,8 @@ export function furnitureGeometry(kind: FurnitureKind): THREE.BufferGeometry {
       break;
     case 'table': {
       m.box(0, .72, 0, 1.1, .05, .8, light);
+      m.box(0, .77, 0, .36, .015, .82, linen);
+      m.box(0, .79, 0, .14, .24, .14, green);
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) m.box(sx * .48, 0, sz * .33, .06, .72, .06, dark);
       for (const sx of [-.3, .3]) for (const sz of [-1, 1]) {
         m.box(sx, .42, sz * .62, .4, .05, .38, wood);
@@ -273,7 +311,10 @@ export function furnitureGeometry(kind: FurnitureKind): THREE.BufferGeometry {
       m.box(-.48, 0, -.2, .4, .74, .7, dark);
       m.box(.62, 0, -.2, .06, .74, .7, dark);
       m.box(.3, .8, -.35, .4, .02, .3, paper);
-      m.box(-.4, .8, -.42, .18, .28, .18, green);
+      m.box(-.4, .8, -.42, .22, .04, .16, brass);
+      m.box(-.4, .84, -.42, .04, .3, .04, brass);
+      m.box(-.4, 1.14, -.38, .34, .14, .17, green);
+      m.box(0, .8, -.12, .55, .015, .38, green);
       m.box(.1, .42, .32, .44, .05, .42, wood);
       for (const lx of [-.18, .18]) for (const lz of [-.17, .17]) m.box(.1 + lx, 0, .32 + lz, .04, .42, .04, dark);
       m.box(.1, .47, .51, .44, .5, .05, wood);

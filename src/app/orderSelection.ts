@@ -1,4 +1,4 @@
-import { BUY_REACH_BLOCKS, defaultOptions, nearTerritory, siteAlreadyOrdered, validBuildingTarget } from '../sim/api';
+import { BUY_REACH_BLOCKS, canAssault, defaultOptions, nearTerritory, siteAlreadyOrdered, validBuildingTarget } from '../sim/api';
 import { ORDERS } from '../sim/constants';
 import { expandTargets, isValidAreaTarget } from '../sim/execution';
 import { buildingMapIntel } from '../sim/mapIntel';
@@ -21,6 +21,7 @@ export function selectableOrderSite(w: WorldState, gangId: ID, card: Pick<JobCar
 
 export function selectableOrderPerson(w: WorldState, gangId: ID, type: OrderType, p: Person): boolean {
   if (ORDERS[type].target !== 'person' || ['dead', 'jailed', 'kidnapped'].includes(p.status)) return false;
+  if (type === 'assault' && !canAssault(w, gangId, p)) return false;
   if (type === 'kidnap' && (p.gangId == null || p.gangId === gangId)) return false;
   if (p.gangId == null || p.gangId === gangId || w.gangs[gangId].knownPeople.includes(p.id)) return true;
   // A stranger at a site you know can be named as a target: the crew has to

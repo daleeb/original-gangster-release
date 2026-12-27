@@ -77,7 +77,7 @@ function mapArea(canvas: HTMLCanvasElement, journalOpen: boolean): MapArea {
   const x = journal && journal.width < width * .82 ? journal.right - origin.left + 18 : 24;
   const tabs = journalOpen ? document.querySelector('.journal-tabs')?.getBoundingClientRect() : null;
   const targetBar = !journalOpen ? document.querySelector('.order-target-bar, .plan-map-bar')?.getBoundingClientRect() : null;
-  const top = tabs ?? targetBar;
+  const top = document.querySelector('.week-bars')?.getBoundingClientRect() ?? tabs ?? targetBar;
   const y = top ? top.bottom - origin.top + 14 : 24;
   const controls = document.querySelector('.map-buttons')?.getBoundingClientRect();
   const bottom = controls && controls.height > 0 ? controls.top - origin.top - 12 : height - 18;
@@ -116,6 +116,7 @@ export function Blueprint() {
   const frame = useRef<Frame>({ scale: 1, ox: 0, oy: 0 });
   const view = useRef<View>({ zoom: 1, panX: 0, panY: 0 });
   /** The plan opens on the boss's neighbourhood once per loaded world. */
+  const beforeFit = useRef<View | null>(null);
   const framedWorld = useRef<WorldState | null>(null);
   /** The block-type tag: its top-left corner in city coordinates, pinned to the map as the original's is. */
   const blockTag = useRef<{ x: number; y: number; w: number; text: string } | null>(null);
@@ -125,7 +126,7 @@ export function Blueprint() {
   const composite = useRef<() => void>(() => {});
 
   const sim = useGame((s) => s.sim);
-  const version = useGame((s) => s.version);
+  const version = useGame(s => s.sim?.world.phase === 'week' ? Math.floor(s.sim.world.minute / 30) : s.version);
   const overlays = useGame((s) => s.overlays);
   const jobCard = useGame((s) => s.jobCard);
   const reviewOrderId = useGame((s) => s.reviewOrderId);
@@ -177,7 +178,8 @@ export function Blueprint() {
       mapBounds.current = area;
       if (framedWorld.current !== w) {
         framedWorld.current = w;
-        view.current = openingView(w, area, gang.id);
+        beforeFit.current = null;
+        view.current = w.phase === 'week' ? {zoom: 1, panX: 0, panY: 0} : openingView(w, area, gang.id);
       }
       const f = fit(w, area, view.current);
       frame.current = f;
@@ -277,6 +279,11 @@ export function Blueprint() {
           drawPlanLot(ctx, w, b, lx, ly, ls, gang.id, validSites.has(site.id), pickedSites.has(site.id), heat != null, S(lr.h), site);
           const intel = buildingMapIntel(b, gang.id);
           if (!intel.siteKnown || b.state === 'destroyed') continue;
+          if (jobCard && validSites.has(b.id) && !pickedSites.has(b.id) && b.protection?.refusing &&
+              intel.protectionGangId === gang.id && ['raid','smashUp','assault','torch','bomb'].includes(jobCard.type)) {
+            ctx.strokeStyle = '#ff8e35'; ctx.lineWidth = 3;
+            ctx.strokeRect(lx, ly, ls, S(lr.h));
+          }
           const icon = intel.isHQ ? 'hq' : planIcon(b);
           // Everyday churches, banks and papers are local detail; they appear
           // once the plan is close enough not to swamp the civic landmarks.
@@ -354,6 +361,20 @@ export function Blueprint() {
       ctx.clearRect(0, 0, cv.width, cv.height);
       ctx.drawImage(sc, 0, 0);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (w.phase === 'week') {
+        const f = frame.current, a = mapBounds.current;
+        ctx.save();
+        ctx.beginPath(); ctx.rect(a.x, a.y, a.w, a.h); ctx.clip();
+        ctx.fillStyle = GANG_COLORS[gang.color].hex;
+        ctx.strokeStyle = '#fffdf5'; ctx.lineWidth = 1.5;
+        for (const person of peopleList(w)) {
+          if (person.gangId !== gang.id || person.status !== 'active') continue;
+          ctx.beginPath();
+          ctx.arc(f.ox + person.pos.x * f.scale, f.oy + person.pos.y * f.scale, 4, 0, Math.PI * 2);
+          ctx.fill(); ctx.stroke();
+        }
+        ctx.restore();
+      }
 
       const d = drag.current;
       if (d && d.moved && isBoxing(d.button)) {
@@ -402,7 +423,8 @@ export function Blueprint() {
     if (mapBar) ro.observe(mapBar);
     let active = true;
     void document.fonts.ready.then(() => { if (active) paintBase.current(); });
-    return () => { active = false; ro.disconnect(); };
+    const timer = w.phase === 'week' ? window.setInterval(paint, 150) : undefined;
+    return () => { active = false; ro.disconnect(); window.clearInterval(timer); };
   }, [sim, version, overlays, heat, jobCard, reviewOrderId, staff, pickMode, selectedBuildingId, selectedTeamId, policeAreaBlockIds, collapsed]);
 
   // ---------------------------------------------------------------- hit-testing
@@ -568,6 +590,14 @@ export function Blueprint() {
       return;
     }
     if (d.button !== 0) return;
+    if (sim?.world.phase === 'week') {
+      const f = frame.current, a = mapBounds.current;
+      const x = (p.x - f.ox) / f.scale, y = (p.y - f.oy) / f.scale;
+      if (p.x < a.x || p.y < a.y || p.x > a.x+a.w || p.y > a.y+a.h ||
+          x < 0 || y < 0 || x > sim.world.gridW*CELL || y > sim.world.gridH*CELL) return;
+      useGame.setState({weekPlan: false, cameraRequest: {x, y, zoom: 1.5}});
+      return;
+    }
     handleMapHit(hitAt(p.x, p.y), { site: e.shiftKey, fromPlan: true });
   };
 
@@ -603,7 +633,16 @@ export function Blueprint() {
     const a = mapBounds.current;
     zoomAt(view.current.zoom * factor, { x: a.x + a.w / 2, y: a.y + a.h / 2 });
   };
-  const fitCity = () => { view.current = { zoom: 1, panX: 0, panY: 0 }; paintBase.current(); };
+  const fitCity = () => {
+    if (view.current.zoom === 1 && beforeFit.current) {
+      view.current = beforeFit.current;
+      beforeFit.current = null;
+    } else {
+      beforeFit.current = { ...view.current };
+      view.current = { zoom: 1, panX: 0, panY: 0 };
+    }
+    paintBase.current();
+  };
   // Centre the plan on a place at the zoom the player has chosen. Only a plan
   // showing the whole city, which cannot be moved, is brought in to show it.
   const centreOn = (pos: { x: number; y: number }) => {
@@ -653,7 +692,7 @@ export function Blueprint() {
         <button onClick={() => zoom(1.4)} aria-label="Zoom in" title="Zoom in">+</button>
         <button onClick={fitCity}>Fit city</button><button onClick={focusHq} title="Centre on your headquarters">HQ</button>
       </div>
-      <p className={jobCard || isBoxing(0) ? 'target-hint' : undefined}>{jobCard ? `${ORDERS[jobCard.type].name} · ${targetHint}`
+      <p className={jobCard || isBoxing(0) ? 'target-hint' : undefined}>{sim.world.phase === 'week' ? 'Dots mark your people · Click to go there · Scroll to zoom · Drag to pan' : jobCard ? `${ORDERS[jobCard.type].name} · ${targetHint}`
         : pickMode?.kind === 'lieutenantArea' ? 'Allocate your territory · click or drag · repeat to remove · right-drag to pan'
         : isBoxing(0) ? 'Click or drag to select · repeat over a selected area to clear it · right-drag to pan'
         : 'Scroll to zoom · drag to move · hold the button on a block for its type'}</p>
@@ -667,6 +706,8 @@ export function Blueprint() {
       <div className="city-plan-key-row types">
         {target === 'area' || target === 'building' || target === 'person' ? <>
           <span><i className="map-target" />Available target</span>
+          {jobCard && ['raid','smashUp','assault','torch','bomb'].includes(jobCard.type) &&
+            <span><i className="outline" style={{borderColor:'#ff8e35'}} />Refusing to pay</span>}
           <span><i className="map-selected" />Selected</span>
         </> : pickMode?.kind === 'lieutenantArea' || overlays.includes('lieutenant') ? <>
           <span><i style={{ background: '#fff', border: '1px solid #514b40' }} />Selected lieutenant</span>

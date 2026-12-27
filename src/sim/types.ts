@@ -694,6 +694,11 @@ export interface Gang {
 }
 
 export interface FinanceReport {
+  /** Unpaid payroll and operating expenses at settlement, before retention checks. */
+  unpaidCosts?: number;
+  /** Gross sale proceeds included in 'other' that were never illicit receipts. */
+  assetProceeds?: number;
+  missedCollections?: ID[];
   week: number;
   openingCash: number;
   closingCash: number;
@@ -732,6 +737,8 @@ export interface ScoreMeasures {
 }
 
 export interface CrimeRecord {
+  /** Other hoods actually working the same job when this happened. */
+  accompliceIds?: ID[];
   id: ID;
   week: number;
   gangId: ID;
@@ -871,6 +878,8 @@ export interface WorldState {
     reportsViewed?: boolean;
   };
   rngState: number;
+  /** High word of the working simulation stream. Absent on older 32-bit saves. */
+  rngHigh?: number;
   week: number;
   minute: number; // 0 .. MINUTES_PER_WEEK
   /** How many of the coming minute's ambient walking slices have already run

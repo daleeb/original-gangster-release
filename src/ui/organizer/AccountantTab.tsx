@@ -10,7 +10,7 @@ import {
   toggleEvadeTax,
 } from '../../sim/api';
 import { VEHICLES, VEHICLE_ORDER } from '../../sim/constants';
-import { gangHoldings, money } from '../../sim/world';
+import { buildingName, gangHoldings, money } from '../../sim/world';
 import { reservedAudit, specialistTargetEligible } from '../../sim/specialistJobs';
 import { Avatar, ConfirmDialog, Empty, Hint, Meter, Panel, Pill, Stars } from '../common';
 import { SpecialistJobList } from '../SpecialistJobCard';
@@ -35,6 +35,10 @@ export function AccountantTab() {
   const costs = report.costs;
   const net = financeNet(report);
   const holdings = gangHoldings(w, gang);
+  const sites = Object.values(w.buildings);
+  const properties = sites.filter(b => b.ownerGangId === gang.id);
+  const protection = sites.filter(b => b.protection?.gangId === gang.id);
+  const missed = report.missedCollections?.map(id => w.buildings[id]).filter(Boolean);
 
   const auditable = peopleList(w).filter(p => specialistTargetEligible(w, gang.id, 'audit', p));
   const reservation = reservedAudit(w, gang.id);
@@ -195,6 +199,21 @@ export function AccountantTab() {
         <div className="kv"><span>Cash</span><b>{money(holdings.cash)}</b></div>
         <div className="kv"><span>Assets</span><b>{money(holdings.assets)}</b></div>
         <div className="kv"><span>Total wealth</span><b>{money(holdings.wealth)}</b></div>
+        {report.unpaidCosts != null && <div className="kv"><span>Unpaid wages and upkeep</span><b>{money(report.unpaidCosts)}</b></div>}
+        {[
+          {title: 'Current properties', rows: properties, owned: true},
+          {title: 'Protection agreements', rows: protection, owned: false},
+          {title: 'Missed collections this period', rows: missed, owned: false},
+        ].map(({title, rows, owned}) => rows && rows.length > 0 && <details key={title}>
+          <summary>{title} ({rows.length})</summary>
+          {rows.map(b => <div className="kv" key={b.id}>
+            <button className="btn sm" onClick={() => {
+              useGame.getState().selectBuilding(b.id);
+              useGame.getState().requestCamera(w.lots[b.lotId].center);
+            }}>{buildingName(w,b.id)} · {w.blocks[b.blockId].gx},{w.blocks[b.blockId].gy}</button>
+            <b>{owned ? b.state : b.protection?.gangId === gang.id ? money(b.protection.weekly) + '/week' : 'Ended'}</b>
+          </div>)}
+        </details>)}
         <details><summary>Asset breakdown</summary>
           <div className="kv"><span>Property</span><b>{money(holdings.property)}</b></div>
           <div className="kv"><span>Weapons</span><b>{money(holdings.weapons)}</b></div>

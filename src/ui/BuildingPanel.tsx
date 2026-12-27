@@ -128,11 +128,12 @@ export function BuildingPanel() {
           {/* ------------------------------------------------ owned */}
           {mine && (
             <>
-              <div className="kv">
+              {b.isHQ && <div className="kv"><span>Boss</span><b>{w.people[gang.bossId].name}</b></div>}
+              {b.typeId !== 'office' && <div className="kv">
                 <span>Last week</span>
                 <b style={{ color: b.lastProfit >= 0 ? 'var(--green)' : 'var(--red)' }}>{money(b.lastProfit)}</b>
-              </div>
-              {manager && (
+              </div>}
+              {manager && !b.isHQ && (
                 <>
                   <div className="kv">
                     <span>Manager</span>
@@ -150,7 +151,7 @@ export function BuildingPanel() {
                       {money(manager.pay)} / wants {money(manager.payDemand)}
                     </b>
                   </div>
-                  {mine && (
+                  {w.phase === 'planning' && (
                     <div className="row" style={{ gap: 6, margin: '4px 0 6px', flexWrap: 'wrap' }}>
                       {manager.pay < manager.payDemand && (
                         <button className="btn sm" title="Pay him what he asks" onClick={() => notify(act((s) => setPay(s.world, manager.id, manager.payDemand))!)}>
@@ -167,7 +168,7 @@ export function BuildingPanel() {
                   )}
                 </>
               )}
-              {!manager && b.cls !== 'empty' && b.fbiClosedWeek == null && (
+              {!b.isHQ && !manager && b.cls !== 'empty' && b.fbiClosedWeek == null && (
                 <div className="note" style={{ color: 'var(--red)' }}>
                   Nobody is running this place. Give a crew the Run Business order.
                 </div>
@@ -175,13 +176,13 @@ export function BuildingPanel() {
               {front && (
                 <div className="kv">
                   <span>Fronted by</span>
-                  <b>{buildingName(w, front.id)}</b>
+                  <button className="btn sm" onClick={() => selectBuilding(front.id)}>{buildingName(w, front.id)}</button>
                 </div>
               )}
               {hides && (
                 <div className="kv">
                   <span>Hides</span>
-                  <b>{buildingName(w, hides.id)}</b>
+                  <button className="btn sm" onClick={() => selectBuilding(hides.id)}>{buildingName(w, hides.id)}</button>
                 </div>
               )}
               {b.cls === 'illegal' && (

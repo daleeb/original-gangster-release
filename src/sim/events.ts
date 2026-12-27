@@ -196,6 +196,16 @@ export function recordCrime(w: WorldState, rng: Rng, params: CrimeParams): Crime
     arrestRisk: Math.max(0, arrestRisk),
     reported,
   };
+  // JusticeSystem::file_crime walks the crew head's working party (+0x114).
+  // The lieutenant's permanent roster can be doing several unrelated jobs.
+  const job = perp?.orderId == null ? undefined : w.orders[perp.orderId];
+  if (original && !suppressed && job && job.assignedIds.includes(params.perpetratorId)) {
+    const others = job.assignedIds.filter(id => {
+      const q = w.people[id];
+      return q && q !== perp && q.status === 'active' && q.gangId === params.gangId && q.orderId === job.id;
+    });
+    if (others.length) crime.accompliceIds = others;
+  }
   w.crimes.push(crime);
   // The gang wronged takes it badly: the man's own gang, or the gang that
   // owns or protects the premises.

@@ -1,3 +1,4 @@
+import { Sim } from '../sim/sim';
 import { validateSaveWorld, validateSaveWorldResponsive } from '../sim/saveSchema';
 import type { GangColorName, WorldState } from '../sim/types';
 import { yieldForInput } from '../yieldForInput';
@@ -75,6 +76,42 @@ export async function importSave(text: string): Promise<string> {
     ? Math.min(data.savedAt, Date.now()) : Date.now();
   await saveGame(name, world, false, savedAt);
   return name;
+}
+
+function checkFormat(slot: Record<string, unknown>): void {
+  if (typeof slot.unreadable === 'string') throw Error(slot.unreadable);
+  if (slot.format != null && slot.format !== 1 && slot.format !== 2) throw Error('Unsupported save format.');
+}
+
+function rememberCampaign(world: WorldState, id: unknown, meta: Pick<SaveSlot, 'id' | 'savedAt'>): void {
+  campaignIds.set(world, typeof id === 'string' && id
+    ? id
+    : `legacy:${JSON.stringify([meta.id, meta.savedAt, world.options.seed])}`);
+}
+
+/** Disk JSON already gives the simulation a private snapshot. Validate it once
+ * during restore. A cached slot, by contrast, must survive subsequent play. */
+export async function restoreSlot(slot: SaveSlot, signal?: AbortSignal): Promise<Sim> {
+  signal?.throwIfAborted();
+  if (slot.error) throw Error(slot.error);
+  if (!slot.world && slot.lazy) {
+    const disk = desktopSaves();
+    if (!disk?.read) throw Error('This save is unavailable.');
+    const data = await disk.read(slot.id);
+    signal?.throwIfAborted();
+    const raw = data && typeof data === 'object' ? data as Record<string, unknown> : {};
+    checkFormat(raw);
+    if (typeof raw.worldJson === 'string') {
+      const snapshot = JSON.parse(raw.worldJson);
+      await yieldForInput();
+      const sim = await Sim.fromSaveResponsive(snapshot, signal);
+      rememberCampaign(sim.world, raw.campaignId, slot);
+      return sim;
+    }
+    slot = await decodeSlot(raw, true);
+  }
+  if (!slot.world || slot.error) throw Error(slot.error ?? 'This save is unavailable.');
+  return Sim.fromSaveResponsive(await cloneSavedWorldResponsive(slot.world, signal), signal);
 }
 
 /** The desktop build's save files (electron/preload.cjs); absent in a browser. */
@@ -291,17 +328,14 @@ export function decodeSlot(raw: unknown, responsive = false): SaveSlot | Promise
     ...(s ? { summary: { cash: num(s.cash), blocks: num(s.blocks), men: num(s.men), seed: num(s.seed) || 1928, finished: s.finished === true } } : {}),
   };
   const accept = (world: WorldState): SaveSlot => {
-    campaignIds.set(world, typeof slot.campaignId === 'string' && slot.campaignId
-      ? slot.campaignId
-      : `legacy:${JSON.stringify([metadata.id, metadata.savedAt, world.options.seed])}`);
+    rememberCampaign(world, slot.campaignId, metadata);
     return { ...metadata, world };
   };
   const damaged = (error: unknown): SaveSlot => ({
     ...metadata, world: null, error: error instanceof Error ? error.message : 'This save is damaged.',
   });
   try {
-    if (typeof slot.unreadable === 'string') throw Error(slot.unreadable);
-    if (slot.format != null && slot.format !== 1 && slot.format !== 2) throw Error('Unsupported save format.');
+    checkFormat(slot);
     // A header from the desktop list: the city is read when it is loaded.
     if (slot.lazy === true && slot.worldJson == null && slot.world == null) {
       const listed: SaveSlot = { ...metadata, world: null, lazy: true };

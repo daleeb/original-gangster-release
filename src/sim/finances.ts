@@ -72,6 +72,8 @@ export function receiveCash(w: WorldState, gang: Gang, kind: keyof FinanceReport
 
 export function receiveAssetCash(w: WorldState, gang: Gang, proceeds: number, basis: number): void {
   bookReceipt(w, gang, 'other', proceeds, proceeds - basis);
+  const report = currentFinances(w, gang);
+  report.assetProceeds = (report.assetProceeds ?? 0) + proceeds;
   observeTargetRace(w, [gang.id]);
 }
 

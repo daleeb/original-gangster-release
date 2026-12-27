@@ -74,3 +74,18 @@ describe('cutaway rooms in the original manner', () => {
     }
   });
 });
+
+it('keeps floor finishes inside the walls and conceals hidden trades', () => {
+  const layout = (kit: Parameters<typeof cutawayRoomLayout>[4]) => cutawayRoomLayout(312, 14, 16, 1.3, kit, opts);
+  expect(layout('bare').finishes).toEqual([]);
+  expect(layout('office').finishes).toEqual([]);
+  expect(cutawayRoomLayout(312, 14, 16, 1.3, 'office', { ...opts, officeRug: true }).finishes).toHaveLength(1);
+  const homes = Array.from({ length: 100 }, (_, i) => cutawayRoomLayout(i, 14, 16, 1.3, 'home', opts));
+  expect(homes.every(home => home.finishes.length <= 1)).toBe(true);
+  expect(homes.filter(home => home.finishes.length > 0).length).toBeLessThan(25);
+  expect(layout('eatery').finishes.some(f => f.tile)).toBe(true);
+  for (const f of [...layout('home').finishes, ...layout('ward').finishes]) {
+    expect(Math.abs(f.x) + f.w / 2).toBeLessThan(7 - WALL);
+    expect(Math.abs(f.z) + f.d / 2).toBeLessThan(8 - WALL);
+  }
+});

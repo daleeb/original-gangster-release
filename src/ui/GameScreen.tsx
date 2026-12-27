@@ -18,6 +18,8 @@ export function GameScreen() {
   const jobCard = useGame((s) => s.jobCard);
   const staff = useGame(s => s.specialistCard);
   const pickMode = useGame((s) => s.pickMode);
+  const hidePortraits = useGame(s => s.hidePortraits);
+  const weekPlan = useGame(s => s.weekPlan);
   const planningView = useGame((s) => s.planningView);
   const helpOpen = useGame((s) => s.helpOpen);
   const setHelpOpen = useGame((s) => s.setHelpOpen);
@@ -63,9 +65,9 @@ export function GameScreen() {
   })();
 
   return (
-    <div className={`game-shell ${planning?'planning-interface':'working-interface'}`} onPointerDown={() => audio.ensure()}>
+    <div className={`game-shell ${hidePortraits ? 'hide-portraits' : ''} ${planning?'planning-interface':'working-interface'}`} onPointerDown={() => audio.ensure()}>
       <CityView />
-      {planning && planningView === 'plan' && <Blueprint />}
+      {(planning ? planningView === 'plan' : phase === 'week' && weekPlan) && <Blueprint />}
 
       {planning ? <Organizer /> : <WeekHud />}
       {planning && !jobCard && !staff && <BuildingPanel />}

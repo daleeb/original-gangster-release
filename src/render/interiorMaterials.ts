@@ -108,3 +108,50 @@ export function createInteriorMaterials(owner: TextureOwner): {
   };
   return { rooms: pair('timber'), works: pair('concrete') };
 }
+/** Reuse one material per batch. The fragment receives room-local metres so
+ * tiles and panelling keep the same scale in rooms of different sizes. */
+export function roomFinishMaterial(kind: 'rug' | 'tile' | 'wall'): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ roughness: kind === 'tile' ? .5 : .94 });
+  material.name = 'interior-' + kind;
+  const pattern = kind === 'wall' ? `
+    float height = finishLocal.y;
+    float board = abs(fract((finishLocal.x + finishLocal.z) / .64) - .5);
+    vec3 walnut = vec3(.105, .051, .027) * (1.0 - .32 * smoothstep(.42, .49, board));
+    float rail = 1.0 - smoothstep(.024, .05, abs(height - .67));
+    diffuseColor.rgb = mix(walnut, diffuseColor.rgb, smoothstep(.65, .68, height));
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.33, .19, .088), rail);
+    diffuseColor.rgb *= .5 + .5 * smoothstep(.02, .17, height);
+  ` : kind === 'tile' ? `
+    vec2 grid = finishLocal.xz / .49;
+    float parity = mod(floor(grid.x) + floor(grid.y), 2.0);
+    float fade = smoothstep(.24, .95, length(fwidth(grid)));
+    vec2 joint = abs(fract(grid) - .5);
+    vec3 stone = mix(diffuseColor.rgb, vec3(.54,.48,.37), mix(parity,.5,fade));
+    diffuseColor.rgb = stone * (1.0 - .22 * (1.0 - fade) * smoothstep(.455,.5,max(joint.x,joint.y)));
+  ` : `
+    vec2 q = abs(finishLocal.xz) * 2.0 / finishSize.xz;
+    float rim = max(q.x, q.y);
+    float diamond = q.x + q.y;
+    float aa = clamp(fwidth(rim), .008, .09);
+    float braid = 1.0 - smoothstep(.014,.014 + aa,min(abs(rim - .94),abs(rim - .75)));
+    float design = fract(finishSize.x * 2.3 + finishSize.z * 3.7);
+    float motif = design < .33 ? diamond : design < .66 ? length(q) : rim;
+    float centre = 1.0 - smoothstep(.025,.025 + aa,abs(motif - .38));
+    if (design > .66) centre = 0.0;
+    float corner = abs(abs(q.x - .55) + abs(q.y - .55) - .115);
+    float accent = 1.0 - smoothstep(.014,.014 + aa,corner);
+    float binding = max(braid, max(centre, accent));
+    vec3 dye = diffuseColor.rgb * (.78 - .42 * smoothstep(.72, .79, rim));
+    dye *= .8 + .2 * smoothstep(.0,.4,motif);
+    diffuseColor.rgb = mix(dye,vec3(.39,.25,.11),binding * .48);
+  `;
+  material.onBeforeCompile = shader => {
+    const varyings = 'varying vec3 finishLocal; varying vec3 finishSize;\n';
+    shader.vertexShader = varyings + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      finishSize = vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
+      finishLocal = position * finishSize;`);
+    shader.fragmentShader = varyings + shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + pattern);
+  };
+  material.customProgramCacheKey = () => material.name;
+  return material;
+}

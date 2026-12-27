@@ -62,7 +62,7 @@ describe('bounded end-week scheduling', () => {
     for (const key of Object.keys(expected) as (keyof typeof expected)[]) {
       expect(JSON.stringify(sliced.world[key]) === JSON.stringify(expected[key]), key).toBe(true);
     }
-  }, 60000);
+  });
 
   it('yields before work, ignores repeat clicks and can stop before the next batch', async () => {
     useGame.getState().startGame({ ...defaultGameOptions(), seed: 404, citySize: 10 });

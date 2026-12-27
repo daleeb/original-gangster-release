@@ -1,9 +1,7 @@
-import { ArtImage } from './ArtImage';
 import { useEffect, useState } from 'react';
 import { useGame } from '../app/store';
 import { loadHallOfFame, slotLoadable, type HallEntry, type SaveSlot } from '../app/save';
 import { gangManpower, money, territoryCount } from '../sim/world';
-import { art } from './art';
 import { CityPlan } from './desk/CityPlan';
 import { Modal } from './common';
 import { useSaveActions } from './saveActions';
@@ -139,11 +137,12 @@ export function MainMenu() {
 
   return (
     <div className="scene scene-casino">
-      <div className="scene-light" aria-hidden="true" />
+      <div className="menu-location">New Temperance <i aria-hidden="true" /> 1928</div>
       <h1 className="scene-title">
-        <ArtImage src={art('brand/wordmark.png')} alt="Original Gangster" draggable={false} />
+        <span>Original</span> <strong>Gangster</strong>
       </h1>
 
+      <div className="menu-rule" aria-hidden="true"><i /></div>
       <nav className="plaque-stack" aria-label="Main menu">
         {plaques.map((p, i) => (
           <Plaque

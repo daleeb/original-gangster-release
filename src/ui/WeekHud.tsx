@@ -64,6 +64,8 @@ export function WeekHud() {
   const autoCut=useGame(s=>s.autoLowerRoofs), overlays=useGame(s=>s.overlays);
   const setMessageBox=useGame(s=>s.setMessageBox);
   useGame(s=>s.version);
+  const weekPlan = useGame(s => s.weekPlan), following = useGame(s => s.followSelected);
+  const selected = useGame(s => s.selectedPersonId);
   const [view,setView]=useState<CityViewMode>('street');
   const [removed,setRemoved]=useState(false),[flipped,setFlipped]=useState(false);
   const [rosterOpen,setRosterOpen]=useState(false),[rosterMode,setRosterMode]=useState<'people'|'orders'>('people');
@@ -99,7 +101,10 @@ export function WeekHud() {
   const message=messages[messageIndex];
   const counts={combat:0,police:0,failed:0,waiting:0};
   for(const m of w.messages)counts[m.category]++;
-  const zoom=(mode:CityViewMode)=>{setView(mode);cameraApi.ref?.setZoom(VIEW_ZOOM[mode]);};
+  const zoom = (mode: CityViewMode) => {
+    useGame.setState({ weekPlan: mode === 'plan' && !weekPlan, followSelected: false });
+    if (mode !== 'plan') cameraApi.ref?.setZoom(VIEW_ZOOM[mode]);
+  };
   const watch=(p:Person)=>{state().selectPerson(p.id);state().requestCamera(previewPosition(p,sim.subMinute,{x:0,y:0}));};
   const eventView=(m:typeof message|undefined)=>{if(!m)return;if(m.pos)state().requestCamera(m.pos);if(m.personId!=null)state().selectPerson(m.personId);};
   return <div className="classic-hud">
@@ -116,9 +121,9 @@ export function WeekHud() {
           <InterfaceButton label={paused&&!finishing?'Resume':'Pause'} icon={paused&&!finishing?'hud/play':'hud/pause'} caption={paused&&!finishing?'Resume':'Pause'} aria-pressed={paused&&!finishing}
             title={finishing?'Stop skipping and pause (P)':paused?'Resume (P)':'Pause (P)'} onClick={()=>finishing?state().cancelFinishWeek():state().setPaused(!paused)}/>
           <InterfaceButton label="Help" glyph="?" caption="Help" onClick={()=>state().setHelpOpen(true)}/>
-          <InterfaceButton label="City Plan View" icon="tabs/maps" caption="City plan" aria-pressed={view==='plan'} title="City Plan View (Insert)" onClick={()=>zoom('plan')}/>
-          <InterfaceButton label="Rooftop View" glyph="▱" caption="Rooftop" aria-pressed={view==='roof'} title="Rooftop View (Home)" onClick={()=>zoom('roof')}/>
-          <InterfaceButton label="Street View" icon="orders/explore" caption="Street" aria-pressed={view==='street'} title="Street View (Page Up)" onClick={()=>zoom('street')}/>
+          <InterfaceButton label="City Plan View" icon="tabs/maps" caption="City plan" aria-pressed={weekPlan} title="City Plan View (Insert)" onClick={()=>zoom('plan')}/>
+          <InterfaceButton label="Rooftop View" glyph="▱" caption="Rooftop" aria-pressed={!weekPlan && view==='roof'} title="Rooftop View (Home)" onClick={()=>zoom('roof')}/>
+          <InterfaceButton label="Street View" icon="orders/explore" caption="Street" aria-pressed={!weekPlan && view==='street'} title="Street View (Page Up)" onClick={()=>zoom('street')}/>
           <InterfaceButton label="Center on Headquarters" glyph="⌂" caption="HQ" onClick={()=>{
             const hq=buildingList(w).find(b=>b.ownerGangId===gang.id&&b.isHQ);
             if(hq)state().requestCamera(w.lots[hq.lotId].center);
@@ -128,9 +133,11 @@ export function WeekHud() {
         </div>
         <div className="interface-control-group" aria-label="View options">
           {/* The ground wash shows from the rooftops too; only the street is too close for it. */}
-          {view!=='street' && <>{OVERLAYS.map(o=><InterfaceButton key={o.id} label={o.label} icon={`overlays/${o.id}`} caption={o.caption} aria-pressed={overlays.includes(o.id)} onClick={()=>state().toggleOverlay(o.id)}/>)}
+          {(weekPlan || view!=='street') && <>{OVERLAYS.map(o=><InterfaceButton key={o.id} label={o.label} icon={`overlays/${o.id}`} caption={o.caption} aria-pressed={overlays.includes(o.id)} onClick={()=>state().toggleOverlay(o.id)}/>)}
             <InterfaceButton label="Clear overlays" glyph="∅" caption="Clear" onClick={()=>state().setOverlays([])}/></>}
-          {view!=='plan' && <>
+          {!weekPlan && view!=='plan' && <>
+            <InterfaceButton label="Follow selected person" glyph="◎" caption="Follow" disabled={selected == null}
+              aria-pressed={following && selected != null} onClick={() => useGame.setState({followSelected: !following})}/>
             <InterfaceButton label="Reverse view" glyph="↔" caption="Reverse" aria-pressed={flipped} title="Reverse view (F)" onClick={()=>cameraApi.ref?.flipView()}/>
             <InterfaceButton label={removed?'Restore buildings':'Remove buildings'} icon="orders/buyPremises" caption={removed?'Restore':'Remove'} aria-pressed={removed} title="Remove or restore buildings (B)" onClick={()=>cameraApi.ref?.toggleBuildingsRemoved()}/>
             <InterfaceButton label="Automatic cutaway" icon="orders/setUpBusiness" caption="Cutaway" aria-pressed={autoCut} onClick={()=>state().setAutoLowerRoofs(!autoCut)}/>
@@ -171,8 +178,8 @@ export function WeekHud() {
         </footer>
       </section>}
     </div>
-    <div className={`week-minimap${messageBox?' has-message':''}`}><Minimap size={144}/><span>City plan</span></div>
-    <WeekClock/>
+    {!weekPlan && <><div className={`week-minimap${messageBox?' has-message':''}`}><Minimap size={144}/><span>City plan</span></div>
+    <WeekClock/></>}
     {messageBox && <section className="interface-window message-window" aria-label="Message Box">
       <WindowHeading title={CATEGORIES[messageBox].name} onClose={()=>setMessageBox(null)}/>
       <div className="message-filter-row"><span>Slow time for</span>{(Object.keys(CATEGORIES) as MessageCategory[]).map(c=><button key={c} aria-label={`Slow time for ${CATEGORIES[c].short}`} aria-pressed={filter[c]} title={`${filter[c]?'Disable':'Enable'} ${CATEGORIES[c].name.toLowerCase()} slowing time`} onClick={()=>state().toggleMessageFilter(c)}><Icon name={`messages/${c}`} size={18}/></button>)}</div>
